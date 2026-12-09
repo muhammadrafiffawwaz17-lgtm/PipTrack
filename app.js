@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.4.0";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
 
@@ -41,7 +41,7 @@ function initFirebaseSafe() {
       }
       auth = firebase.auth();
       db = firebase.firestore();
-      envStatus.innerHTML = `<span class="pulse-dot"></span><span>Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}</span>`;
+      envStatus.textContent = `Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}`;
 
       auth.onAuthStateChanged(async (user) => {
         if (user) {
@@ -55,10 +55,10 @@ function initFirebaseSafe() {
         }
       });
     } else {
-      envStatus.innerHTML = `<span class="pulse-dot"></span><span>Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo</span>`;
+      envStatus.textContent = "Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo";
     }
   } catch (_) {
-    envStatus.innerHTML = `<span class="pulse-dot"></span><span>Fallback Lokal aktif</span>`;
+    envStatus.textContent = "Fallback Lokal aktif";
   }
 }
 
@@ -210,22 +210,25 @@ function renderModels() {
     select.appendChild(opt);
 
     const tile = document.createElement("div");
-    tile.className = "model-tile";
+    tile.className = "bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3";
     tile.innerHTML = `
       <div>
-        <div class="model-tile-head">
+        <div class="flex items-start justify-between gap-2">
           <div>
-            <div class="model-tile-title">${escapeHtml(m.name)}</div>
-            <div class="model-tile-line">${escapeHtml(m.line || "Line Umum")}</div>
+            <p class="font-bold text-white text-sm">${escapeHtml(m.name)}</p>
+            <p class="text-xs text-slate-400">${escapeHtml(m.line || "Line Umum")}</p>
           </div>
-          <span class="chip chip-blue">Siklus #${m.cycle || 1}</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold">
+            Siklus #${m.cycle || 1}
+          </span>
         </div>
-        <div class="model-stock-box" style="margin-top:12px;">
-          <span>Stok Aktif</span>
-          <strong>${Number(m.currentStock || 0)}</strong>
+        <div class="mt-3 px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+          <span class="text-xs text-slate-400">Stok Aktif</span>
+          <strong class="text-base text-white tabular-nums">${Number(m.currentStock || 0)}</strong>
         </div>
       </div>
-      <button type="button" class="btn btn-sm btn-danger-soft" data-reset-id="${m.id}">
+      <button type="button" data-reset-id="${m.id}"
+        class="w-full py-2 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold transition">
         Mulai Siklus Baru (Dari 0)
       </button>
     `;
@@ -263,16 +266,17 @@ function renderHistory() {
 
   filtered.forEach((l) => {
     const tr = document.createElement("tr");
+    tr.className = "hover:bg-slate-800/40";
     tr.innerHTML = `
-      <td>${escapeHtml(l.date)}</td>
-      <td><strong>${escapeHtml(l.modelName)}</strong></td>
-      <td>#${l.cycle || 1}</td>
-      <td>${l.prevStock}</td>
-      <td>${l.todayStock}</td>
-      <td>${l.shipped}</td>
-      <td>${l.damaged}</td>
-      <td><strong>${l.production}</strong></td>
-      <td>${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">${escapeHtml(l.date)}</td>
+      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(l.modelName)}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">#${l.cycle || 1}</td>
+      <td class="py-2.5 px-3 tabular-nums">${l.prevStock}</td>
+      <td class="py-2.5 px-3 tabular-nums">${l.todayStock}</td>
+      <td class="py-2.5 px-3 tabular-nums">${l.shipped}</td>
+      <td class="py-2.5 px-3 tabular-nums">${l.damaged}</td>
+      <td class="py-2.5 px-3 font-bold text-blue-300 tabular-nums">${l.production}</td>
+      <td class="py-2.5 px-3 tabular-nums">${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -330,20 +334,20 @@ function renderReport() {
 function renderUsersTab() {
   const list = document.getElementById("users-role-list");
   list.innerHTML = `
-    <div class="surface-tile">
-      <span class="muted-label">Peran Sistem</span>
-      <strong>Admin</strong>
-      <span class="helper-copy">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</span>
+    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+      <p class="text-xs text-slate-400">Peran</p>
+      <p class="font-bold text-white text-sm">Admin</p>
+      <p class="text-xs text-slate-400">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</p>
     </div>
-    <div class="surface-tile">
-      <span class="muted-label">Peran Sistem</span>
-      <strong>Supervisor</strong>
-      <span class="helper-copy">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</span>
+    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+      <p class="text-xs text-slate-400">Peran</p>
+      <p class="font-bold text-white text-sm">Supervisor</p>
+      <p class="text-xs text-slate-400">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</p>
     </div>
-    <div class="surface-tile">
-      <span class="muted-label">Peran Sistem</span>
-      <strong>Operator</strong>
-      <span class="helper-copy">Input log harian dan melihat laporan serta riwayat.</span>
+    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+      <p class="text-xs text-slate-400">Peran</p>
+      <p class="font-bold text-white text-sm">Operator</p>
+      <p class="text-xs text-slate-400">Input log harian dan melihat laporan serta riwayat.</p>
     </div>
   `;
 }
@@ -397,9 +401,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Modern UI`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} Siap Digunakan`;
   document.getElementById("release-notes").textContent =
-    "Antarmuka diperbarui dengan ringkasan KPI, tata letak kartu modern, rumus otomatis, siklus dari 0, laporan ID & Mandarin dengan override manual, serta ekspor CSV/Excel.";
+    "Dilengkapi rumus produksi otomatis, siklus per model mulai dari 0, laporan grup ID & Mandarin dengan override manual, serta ekspor CSV/Excel.";
   banner.classList.remove("hidden");
 }
 
@@ -456,10 +460,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.querySelectorAll(".sub-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      document.querySelectorAll(".sub-tab").forEach((b) => {
+        b.className = "sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap";
+      });
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+      btn.className = "sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white whitespace-nowrap";
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
     });
   });
 

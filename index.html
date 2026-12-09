@@ -3,322 +3,335 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PipTrack — Modern Production & Stock</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <title>PipTrack — Produksi & Stok</title>
+  <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
-<body>
-  <div id="app" class="app-shell">
-    <!-- Release Banner -->
-    <div id="release-banner" class="release-banner hidden" role="status">
-      <div class="release-banner-inner">
-        <span class="release-dot"></span>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-blue-500/30">
+  <div id="app">
+    <!-- Release Notes Banner -->
+    <div id="release-banner" class="hidden bg-blue-600 text-white px-4 py-3 border-b border-blue-400/30">
+      <div class="max-w-6xl mx-auto flex items-center justify-between gap-4">
         <div>
-          <strong id="release-title">Pembaruan Tersedia</strong>
-          <p id="release-notes"></p>
+          <p id="release-title" class="font-semibold text-sm"></p>
+          <p id="release-notes" class="text-xs text-blue-100 mt-0.5"></p>
         </div>
+        <button id="dismiss-release-btn" type="button" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-medium shrink-0">
+          Tutup
+        </button>
       </div>
-      <button id="dismiss-release-btn" type="button" class="btn btn-sm btn-ghost-light">Tutup</button>
     </div>
 
-    <!-- Login Screen -->
-    <section id="login-screen" class="auth-stage">
-      <div class="auth-glow auth-glow-1"></div>
-      <div class="auth-glow auth-glow-2"></div>
-
-      <div class="auth-card">
-        <div class="brand-lockup">
-          <div class="logo-mark">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M4 7.5L12 3L20 7.5V16.5L12 21L4 16.5V7.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-              <path d="M12 12L20 7.5M12 12V21M12 12L4 7.5" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-            </svg>
+    <!-- Login View -->
+    <section id="login-screen" class="min-h-screen flex items-center justify-center p-4">
+      <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-white text-lg shadow-lg shadow-blue-600/30">
+            PT
           </div>
           <div>
-            <div class="brand-eyebrow">PRODUCTION WORKSPACE</div>
-            <h1>PipTrack</h1>
+            <h1 class="text-xl font-bold tracking-tight text-white">PipTrack</h1>
+            <p class="text-xs text-slate-400">Produksi & Stok Multi-Model</p>
           </div>
         </div>
 
-        <p class="auth-lead">
-          Pantau stok harian, siklus produksi per model, dan laporan bilingual grup dalam satu tampilan modern.
-        </p>
-
-        <div id="env-status" class="status-strip">
-          <span class="pulse-dot"></span>
-          <span>Menghubungkan ke Firebase (piptrack)...</span>
+        <div id="env-status" class="text-xs px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+          Menghubungkan ke Firebase (piptrack)...
         </div>
 
-        <form id="login-form" class="stack-md">
-          <label class="input-group">
-            <span>Alamat Email</span>
-            <input id="login-email" type="email" autocomplete="email" placeholder="operator@piptrack.app" required />
-          </label>
-          <label class="input-group">
-            <span>Kata Sandi</span>
-            <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
-          </label>
-          <button type="submit" class="btn btn-primary btn-lg">Masuk ke Dashboard</button>
+        <form id="login-form" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Email</label>
+            <input id="login-email" type="email" autocomplete="email" placeholder="nama@perusahaan.com" required
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Password</label>
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+          </div>
+          <button type="submit" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition">
+            Masuk
+          </button>
         </form>
 
-        <div class="or-divider"><span>atau</span></div>
+        <div class="relative flex items-center justify-center">
+          <div class="border-t border-slate-800 w-full"></div>
+          <span class="bg-slate-900 px-3 text-xs text-slate-500">atau</span>
+          <div class="border-t border-slate-800 w-full"></div>
+        </div>
 
-        <button id="demo-mode-btn" type="button" class="btn btn-surface btn-lg">
+        <button id="demo-mode-btn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold border border-slate-700 transition">
           Mode Uji Coba Lokal / Demo
         </button>
 
-        <p id="login-error" class="alert-error hidden"></p>
+        <p id="login-error" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-800/60 rounded-xl px-3 py-2"></p>
       </div>
     </section>
 
-    <!-- Main App -->
+    <!-- Main Dashboard View -->
     <section id="main-screen" class="hidden">
-      <header class="top-nav">
-        <div class="top-nav-inner">
-          <div class="nav-brand">
-            <div class="logo-mark sm">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M4 7.5L12 3L20 7.5V16.5L12 21L4 16.5V7.5Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-                <path d="M12 12L20 7.5M12 12V21M12 12L4 7.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
-              </svg>
+      <header class="sticky top-0 z-20 bg-slate-900/95 backdrop-blur border-b border-slate-800">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-sm">
+              PT
             </div>
             <div>
-              <div class="nav-title-line">
-                <span class="nav-title">PipTrack</span>
-                <span id="session-badge" class="chip chip-blue"></span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-white">PipTrack</span>
+                <span id="session-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-medium"></span>
               </div>
-              <div id="sync-status" class="nav-sub">Sinkronisasi aktif</div>
+              <p id="sync-status" class="text-xs text-slate-400">Sinkronisasi siap</p>
             </div>
           </div>
 
-          <div class="nav-actions">
-            <button id="export-csv-btn" type="button" class="btn btn-surface btn-sm">
+          <div class="flex items-center gap-2">
+            <button id="export-csv-btn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700">
               Ekspor CSV / Excel
             </button>
-            <button id="logout-btn" type="button" class="btn btn-ghost btn-sm">
+            <button id="logout-btn" type="button" class="px-3 py-1.5 rounded-lg bg-transparent hover:bg-slate-800 text-slate-300 text-xs font-semibold border border-slate-700">
               Keluar
             </button>
           </div>
         </div>
 
-        <div class="sub-tabs-wrap">
-          <div class="sub-tabs" role="tablist">
-            <button class="sub-tab active" data-tab="dashboard" role="tab">Input & Siklus</button>
-            <button class="sub-tab" data-tab="report" role="tab">Laporan Grup</button>
-            <button class="sub-tab" data-tab="history" role="tab">Riwayat</button>
-            <button class="sub-tab" data-tab="users" role="tab">Akun & Peran</button>
+        <div class="border-t border-slate-800/80 bg-slate-950/60">
+          <div class="max-w-6xl mx-auto px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+            <button class="sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white whitespace-nowrap" data-tab="dashboard">
+              Input & Siklus
+            </button>
+            <button class="sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap" data-tab="report">
+              Laporan Grup
+            </button>
+            <button class="sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap" data-tab="history">
+              Riwayat
+            </button>
+            <button class="sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap" data-tab="users">
+              Akun & Peran
+            </button>
           </div>
         </div>
       </header>
 
-      <main class="page-container">
-        <!-- KPI Summary Row -->
-        <section class="kpi-grid" aria-label="Ringkasan Produksi">
-          <article class="kpi-card">
-            <span class="kpi-label">Total Model Aktif</span>
-            <strong id="kpi-models" class="kpi-value">0</strong>
-            <span class="kpi-meta">Multi-line & siklus</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Total Stok Saat Ini</span>
-            <strong id="kpi-stock" class="kpi-value">0</strong>
-            <span class="kpi-meta">Akumulasi unit siap</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Produksi Hari Ini</span>
-            <strong id="kpi-today-prod" class="kpi-value accent-text">0</strong>
-            <span class="kpi-meta">Otomatis + override</span>
-          </article>
-          <article class="kpi-card">
-            <span class="kpi-label">Total Log Tercatat</span>
-            <strong id="kpi-logs" class="kpi-value">0</strong>
-            <span class="kpi-meta">Riwayat tersimpan</span>
-          </article>
-        </section>
+      <main class="max-w-6xl mx-auto px-4 py-5 space-y-5">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Total Model</p>
+            <p id="kpi-models" class="text-2xl font-bold text-white mt-1 tabular-nums">0</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Stok Aktif</p>
+            <p id="kpi-stock" class="text-2xl font-bold text-white mt-1 tabular-nums">0</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Produksi Hari Ini</p>
+            <p id="kpi-today-prod" class="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">0</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Total Log</p>
+            <p id="kpi-logs" class="text-2xl font-bold text-white mt-1 tabular-nums">0</p>
+          </div>
+        </div>
 
         <!-- Tab 1: Input & Siklus -->
-        <div id="tab-dashboard" class="tab-panel active">
-          <div class="bento-2">
-            <section class="panel">
-              <div class="panel-head">
-                <div>
-                  <h2>Tambah Model Baru</h2>
-                  <p class="panel-desc">Daftarkan model produk dan stok awal siklus berjalan.</p>
-                </div>
+        <div id="tab-dashboard" class="tab-panel space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Add Model -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 class="text-base font-bold text-white">Tambah Model Baru</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Buat model dan tentukan stok awal siklus.</p>
               </div>
-              <form id="add-model-form" class="stack-md">
-                <label class="input-group">
-                  <span>Nama Model / Produk</span>
-                  <input id="new-model-name" type="text" placeholder="Contoh: Model A-101" required />
-                </label>
-                <div class="row-2">
-                  <label class="input-group">
-                    <span>Line / Kategori</span>
-                    <input id="new-model-line" type="text" placeholder="Contoh: Line 1" />
-                  </label>
-                  <label class="input-group">
-                    <span>Stok Awal (Kemarin)</span>
-                    <input id="new-model-stock" type="number" min="0" value="0" required />
-                  </label>
-                </div>
-                <button type="submit" class="btn btn-primary">Tambah Model</button>
-              </form>
-            </section>
-
-            <section class="panel">
-              <div class="panel-head">
+              <form id="add-model-form" class="space-y-3">
                 <div>
-                  <h2>Input Log Harian</h2>
-                  <p class="panel-desc">Produksi dihitung otomatis dari pergerakan stok & pengiriman.</p>
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Nama Model</label>
+                  <input id="new-model-name" type="text" placeholder="Contoh: Model A-101" required
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
                 </div>
-                <span id="cycle-indicator" class="chip chip-emerald">Siklus #1</span>
-              </div>
-              <form id="daily-log-form" class="stack-md">
-                <label class="input-group">
-                  <span>Pilih Model</span>
-                  <select id="log-model-select" required></select>
-                </label>
-
-                <div class="row-2">
-                  <label class="input-group">
-                    <span>Tanggal</span>
-                    <input id="log-date" type="date" required />
-                  </label>
-                  <label class="input-group">
-                    <span>Stok Kemarin</span>
-                    <input id="log-prev-stock" type="number" min="0" value="0" required />
-                  </label>
-                </div>
-
-                <div class="row-3">
-                  <label class="input-group">
-                    <span>Stok Hari Ini</span>
-                    <input id="log-today-stock" type="number" min="0" value="0" required />
-                  </label>
-                  <label class="input-group">
-                    <span>Shipped / Kirim</span>
-                    <input id="log-shipped" type="number" min="0" value="0" required />
-                  </label>
-                  <label class="input-group">
-                    <span>Damaged / Rusak</span>
-                    <input id="log-damaged" type="number" min="0" value="0" required />
-                  </label>
-                </div>
-
-                <div class="calc-banner">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <div class="calc-formula">Stok Hari Ini + Shipped + Damaged − Stok Kemarin</div>
-                    <div class="calc-result-row">
-                      <span>Estimasi Produksi:</span>
-                      <strong id="calc-production">0</strong>
-                    </div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Line / Kategori</label>
+                    <input id="new-model-line" type="text" placeholder="Contoh: Line 1"
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
                   </div>
-                  <button type="submit" class="btn btn-primary">Simpan Log</button>
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Stok Awal (Kemarin)</label>
+                    <input id="new-model-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                </div>
+                <button type="submit" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition">
+                  Simpan Model
+                </button>
+              </form>
+            </div>
+
+            <!-- Daily Log -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-bold text-white">Input Log Harian</h2>
+                  <p class="text-xs text-slate-400 mt-0.5">Rumus: Stok Hari Ini + Shipped + Damaged − Stok Kemarin</p>
+                </div>
+                <span id="cycle-indicator" class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                  Siklus #1
+                </span>
+              </div>
+
+              <form id="daily-log-form" class="space-y-3">
+                <div>
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Pilih Model</label>
+                  <select id="log-model-select" required
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500"></select>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Tanggal</label>
+                    <input id="log-date" type="date" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Stok Kemarin</label>
+                    <input id="log-prev-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Stok Hari Ini</label>
+                    <input id="log-today-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Shipped</label>
+                    <input id="log-shipped" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Damaged</label>
+                    <input id="log-damaged" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex-wrap">
+                  <div>
+                    <span class="text-xs text-slate-400">Hasil Produksi:</span>
+                    <strong id="calc-production" class="text-xl font-bold text-blue-400 ml-1.5 tabular-nums">0</strong>
+                  </div>
+                  <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition">
+                    Simpan Log
+                  </button>
                 </div>
               </form>
-            </section>
+            </div>
           </div>
 
-          <section class="panel mt-20">
-            <div class="panel-head">
-              <div>
-                <h2>Model & Siklus Aktif</h2>
-                <p class="panel-desc">Mulai siklus baru dari 0 tanpa menghapus riwayat transaksi sebelumnya.</p>
-              </div>
+          <!-- Models & Cycle Reset -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div>
+              <h2 class="text-base font-bold text-white">Daftar Model & Siklus</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Mulai siklus baru dari 0 tanpa menghapus riwayat lama.</p>
             </div>
-            <div id="models-list" class="models-grid"></div>
-          </section>
+            <div id="models-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+          </div>
         </div>
 
         <!-- Tab 2: Laporan Grup -->
-        <div id="tab-report" class="tab-panel">
-          <section class="panel">
-            <div class="panel-head">
+        <div id="tab-report" class="tab-panel hidden">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h2>Laporan Grup (ID & 中文)</h2>
-                <p class="panel-desc">Sesuaikan angka manual khusus teks laporan tanpa mengubah log asli.</p>
+                <h2 class="text-base font-bold text-white">Laporan Grup (ID & 中文)</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Edit angka manual khusus laporan tanpa mengubah riwayat asli.</p>
               </div>
-              <button id="copy-report-btn" type="button" class="btn btn-primary btn-sm">Salin Teks Laporan</button>
+              <button id="copy-report-btn" type="button" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">
+                Salin Laporan
+              </button>
             </div>
 
-            <div class="row-2 mb-14">
-              <label class="input-group">
-                <span>Tanggal Laporan</span>
-                <input id="report-date" type="date" />
-              </label>
-              <div class="input-group">
-                <span>Override Angka Produksi (Opsional)</span>
-                <div class="override-controls">
-                  <select id="override-log-select"></select>
-                  <input id="override-value-input" type="number" placeholder="Angka" />
-                  <button id="apply-override-btn" type="button" class="btn btn-surface btn-sm">Set</button>
-                  <button id="clear-override-btn" type="button" class="btn btn-ghost btn-sm">Reset</button>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Tanggal Laporan</label>
+                <input id="report-date" type="date"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Override Manual Produksi</label>
+                <div class="flex items-center gap-1.5">
+                  <select id="override-log-select"
+                    class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-blue-500"></select>
+                  <input id="override-value-input" type="number" placeholder="Angka"
+                    class="w-24 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-blue-500" />
+                  <button id="apply-override-btn" type="button" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-slate-700">
+                    Set
+                  </button>
+                  <button id="clear-override-btn" type="button" class="px-3 py-2 rounded-xl hover:bg-slate-800 text-xs font-semibold text-slate-400 border border-slate-800">
+                    Reset
+                  </button>
                 </div>
               </div>
             </div>
 
-            <textarea id="report-output" class="mono-box" rows="13" readonly></textarea>
-          </section>
+            <textarea id="report-output" rows="13" readonly
+              class="w-full p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-200 leading-relaxed focus:outline-none"></textarea>
+          </div>
         </div>
 
         <!-- Tab 3: Riwayat -->
-        <div id="tab-history" class="tab-panel">
-          <section class="panel">
-            <div class="panel-head">
+        <div id="tab-history" class="tab-panel hidden">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <h2>Riwayat Produksi & Siklus</h2>
-                <p class="panel-desc">Filter cepat berdasarkan nama model, tanggal, atau nomor siklus.</p>
+                <h2 class="text-base font-bold text-white">Riwayat Transaksi</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Cari berdasarkan nama model, tanggal, atau siklus.</p>
               </div>
-              <input id="history-search" type="search" class="search-box" placeholder="Cari model, tanggal, siklus..." />
+              <input id="history-search" type="search" placeholder="Cari model, tanggal, siklus..."
+                class="w-full sm:w-64 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
             </div>
 
-            <div class="table-container">
-              <table>
-                <thead>
+            <div class="overflow-x-auto rounded-xl border border-slate-800">
+              <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead class="bg-slate-950 text-slate-400">
                   <tr>
-                    <th>Tanggal</th>
-                    <th>Model</th>
-                    <th>Siklus</th>
-                    <th>Stok Kemarin</th>
-                    <th>Stok Hari Ini</th>
-                    <th>Shipped</th>
-                    <th>Damaged</th>
-                    <th>Produksi</th>
-                    <th>Override</th>
+                    <th class="py-2.5 px-3">Tanggal</th>
+                    <th class="py-2.5 px-3">Model</th>
+                    <th class="py-2.5 px-3">Siklus</th>
+                    <th class="py-2.5 px-3">Stok Kemarin</th>
+                    <th class="py-2.5 px-3">Stok Hari Ini</th>
+                    <th class="py-2.5 px-3">Shipped</th>
+                    <th class="py-2.5 px-3">Damaged</th>
+                    <th class="py-2.5 px-3">Produksi</th>
+                    <th class="py-2.5 px-3">Override</th>
                   </tr>
                 </thead>
-                <tbody id="history-tbody"></tbody>
+                <tbody id="history-tbody" class="divide-y divide-slate-800/80"></tbody>
               </table>
             </div>
-          </section>
+          </div>
         </div>
 
         <!-- Tab 4: Akun & Peran -->
-        <div id="tab-users" class="tab-panel">
-          <section class="panel">
-            <div class="panel-head">
-              <div>
-                <h2>Akun & Peran Multi-User</h2>
-                <p class="panel-desc">Terhubung ke Firebase Authentication & Firestore dengan isolasi <code>userId</code>.</p>
-              </div>
+        <div id="tab-users" class="tab-panel hidden">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div>
+              <h2 class="text-base font-bold text-white">Akun & Peran (Multi-User)</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Terhubung ke Firebase Auth & Firestore (<code>request.auth != null && request.auth.uid == userId</code>).</p>
             </div>
 
-            <div class="stack-md">
-              <div class="surface-tile">
-                <span class="muted-label">Sesi Aktif</span>
-                <strong id="active-user-info">-</strong>
-              </div>
-              <p class="helper-copy">
-                Kelola daftar pengguna di Firebase Console → Authentication → Users. Setiap dokumen menyimpan field <code>userId</code> agar selaras dengan aturan keamanan <code>request.auth != null && request.auth.uid == userId</code>.
-              </p>
-              <div id="users-role-list" class="role-grid"></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm">
+              <span class="text-slate-400">Akun Aktif:</span>
+              <strong id="active-user-info" class="text-white ml-1">-</strong>
             </div>
-          </section>
+
+            <div id="users-role-list" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+          </div>
         </div>
       </main>
     </section>
