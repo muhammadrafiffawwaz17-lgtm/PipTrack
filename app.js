@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "2.1.0";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
 
@@ -16,11 +16,19 @@ let db = null;
 let auth = null;
 let currentUser = null;
 let isDemoMode = false;
+let deferredInstallPrompt = null;
 
 let state = {
   models: [],
   logs: [],
   users: []
+};
+
+const TAB_LABELS = {
+  dashboard: "Input & Siklus",
+  report: "Laporan Grup",
+  history: "Riwayat Transaksi",
+  users: "Akun & Peran"
 };
 
 function todayISO() {
@@ -41,14 +49,14 @@ function initFirebaseSafe() {
       }
       auth = firebase.auth();
       db = firebase.firestore();
-      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}</span>`;
+      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Cloud Singkron siap · v${APP_VERSION}</span>`;
 
       auth.onAuthStateChanged(async (user) => {
         if (user) {
           isDemoMode = false;
           currentUser = user;
           await loadCloudData();
-          showMainApp(`${user.email || user.uid}`, "Admin / Operator");
+          showMainApp("Admin / Operator");
         } else if (!isDemoMode) {
           currentUser = null;
           showLoginScreen();
@@ -108,7 +116,7 @@ async function loadCloudData() {
     if (cloudLogs.length) state.logs = cloudLogs;
     saveLocalState();
   } catch (err) {
-    console.warn("Gagal membaca Firestore, memakai cache lokal:", err);
+    console.warn("Gagal membaca data cloud, memakai cache lokal:", err);
   }
 }
 
@@ -119,7 +127,7 @@ async function persistModel(model) {
     try {
       await db.collection("piptrack_models").doc(model.id).set(model, { merge: true });
     } catch (err) {
-      console.warn("Gagal simpan model ke Firestore:", err);
+      console.warn("Gagal simpan model ke cloud:", err);
     }
   }
 }
@@ -131,7 +139,7 @@ async function persistLog(logEntry) {
     try {
       await db.collection("piptrack_logs").doc(logEntry.id).set(logEntry, { merge: true });
     } catch (err) {
-      console.warn("Gagal simpan log ke Firestore:", err);
+      console.warn("Gagal simpan log ke cloud:", err);
     }
   }
 }
@@ -141,14 +149,13 @@ function showLoginScreen() {
   document.getElementById("login-screen").classList.remove("hidden");
 }
 
-function showMainApp(sessionLabel, roleLabel) {
+function showMainApp(roleLabel) {
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("main-screen").classList.remove("hidden");
-  document.getElementById("session-badge").textContent = sessionLabel;
-  document.getElementById("active-user-info").textContent = `${sessionLabel} · Peran: ${roleLabel}`;
+  document.getElementById("active-user-info").textContent = `Peran Aktif: ${roleLabel}`;
   document.getElementById("sync-status").textContent = isDemoMode
-    ? "Mode Demo Lokal · Tersimpan di browser"
-    : "Firestore Connected (piptrack)";
+    ? "Mode Demo Lokal"
+    : "Cloud Singkron";
 
   renderAll();
   checkBackgroundReleaseOnce();
@@ -338,7 +345,8 @@ function renderReport() {
     lines.push(`Total Produksi / 总产量: ${totalProd}`);
   }
 
-  document.getElementById("report-output").value = lines.join("\n");
+  document.getElementById("report-output").value = lines.join("
+");
 }
 
 function renderUsersTab() {
@@ -397,9 +405,10 @@ function exportCsv() {
   const csvContent =
     [headers, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-      .join("\n");
+      .join("
+");
 
-  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -411,9 +420,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Identitas Baru & UI Modern`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Navigasi Samping & Siap Instal`;
   document.getElementById("release-notes").textContent =
-    "Hadir dengan logo geometris PipTrack, kartu KPI neon, navigasi mobile-first, rumus produksi otomatis, siklus dari 0, serta laporan bilingual ID & Mandarin.";
+    "Dilengkapi menu garis tiga di tepi kiri, status Cloud Singkron bersih, serta dukungan instalasi aplikasi ke layar utama.";
   banner.classList.remove("hidden");
 }
 
@@ -425,24 +434,54 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-function switchTab(tabName) {
-  document.querySelectorAll(".sub-tab").forEach((b) => {
-    const active = b.dataset.tab === tabName;
-    b.className = active
-      ? "sub-tab inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition"
-      : "sub-tab inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition";
-  });
+function openDrawer() {
+  const drawer = document.getElementById("left-drawer");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  drawer.classList.remove("-translate-x-full");
+  backdrop.classList.remove("hidden");
+}
 
-  document.querySelectorAll(".sub-tab-mobile").forEach((b) => {
+function closeDrawer() {
+  const drawer = document.getElementById("left-drawer");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  drawer.classList.add("-translate-x-full");
+  backdrop.classList.add("hidden");
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll(".nav-drawer-btn").forEach((b) => {
     const active = b.dataset.tab === tabName;
     b.className = active
-      ? "sub-tab-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-cyan-300 bg-cyan-500/15"
-      : "sub-tab-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-medium text-slate-400";
+      ? "nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition"
+      : "nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition";
   });
 
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
   const target = document.getElementById(`tab-${tabName}`);
   if (target) target.classList.remove("hidden");
+
+  const titleBadge = document.getElementById("active-tab-title");
+  if (titleBadge && TAB_LABELS[tabName]) {
+    titleBadge.textContent = TAB_LABELS[tabName];
+  }
+
+  closeDrawer();
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.getElementById("install-app-btn")?.classList.remove("hidden");
+  document.getElementById("header-install-btn")?.classList.remove("hidden");
+});
+
+async function triggerInstallApp() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  document.getElementById("install-app-btn")?.classList.add("hidden");
+  document.getElementById("header-install-btn")?.classList.add("hidden");
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -450,6 +489,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("report-date").value = todayISO();
   loadLocalState();
   initFirebaseSafe();
+
+  document.getElementById("open-drawer-btn").addEventListener("click", openDrawer);
+  document.getElementById("close-drawer-btn").addEventListener("click", closeDrawer);
+  document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
+  document.getElementById("install-app-btn").addEventListener("click", triggerInstallApp);
+  document.getElementById("header-install-btn").addEventListener("click", triggerInstallApp);
 
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -459,7 +504,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const password = document.getElementById("login-password").value;
 
     if (!auth) {
-      errEl.textContent = "Firebase Auth belum tersedia. Gunakan Mode Uji Coba Lokal / Demo.";
+      errEl.textContent = "Autentikasi belum tersedia. Gunakan Mode Uji Coba Lokal / Demo.";
       errEl.classList.remove("hidden");
       return;
     }
@@ -476,7 +521,7 @@ document.addEventListener("DOMContentLoaded", () => {
     isDemoMode = true;
     currentUser = { uid: "demo-user-local", email: "demo@piptrack.local" };
     loadLocalState();
-    showMainApp("Mode Uji Coba Lokal", "Admin");
+    showMainApp("Admin (Mode Demo)");
   });
 
   document.getElementById("logout-btn").addEventListener("click", async () => {
@@ -485,10 +530,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     isDemoMode = false;
     currentUser = null;
+    closeDrawer();
     showLoginScreen();
   });
 
-  document.querySelectorAll(".sub-tab, .sub-tab-mobile").forEach((btn) => {
+  document.querySelectorAll(".nav-drawer-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
@@ -593,7 +639,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("history-search").addEventListener("input", renderHistory);
-  document.getElementById("export-csv-btn").addEventListener("click", exportCsv);
+  document.getElementById("export-csv-btn").addEventListener("click", () => {
+    exportCsv();
+    closeDrawer();
+  });
   document.getElementById("dismiss-release-btn").addEventListener("click", () => {
     localStorage.setItem(RELEASE_NOTES_ID, "1");
     document.getElementById("release-banner").classList.add("hidden");
