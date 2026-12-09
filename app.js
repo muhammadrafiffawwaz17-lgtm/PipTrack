@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "2.0.0";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
 
@@ -41,24 +41,24 @@ function initFirebaseSafe() {
       }
       auth = firebase.auth();
       db = firebase.firestore();
-      envStatus.textContent = `Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}`;
+      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}</span>`;
 
       auth.onAuthStateChanged(async (user) => {
         if (user) {
           isDemoMode = false;
           currentUser = user;
           await loadCloudData();
-          showMainApp(`${user.email || user.uid} · Cloud`, "Admin / Operator");
+          showMainApp(`${user.email || user.uid}`, "Admin / Operator");
         } else if (!isDemoMode) {
           currentUser = null;
           showLoginScreen();
         }
       });
     } else {
-      envStatus.textContent = "Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo";
+      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span><span>Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo</span>`;
     }
   } catch (_) {
-    envStatus.textContent = "Fallback Lokal aktif";
+    envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Fallback Lokal aktif</span>`;
   }
 }
 
@@ -148,7 +148,7 @@ function showMainApp(sessionLabel, roleLabel) {
   document.getElementById("active-user-info").textContent = `${sessionLabel} · Peran: ${roleLabel}`;
   document.getElementById("sync-status").textContent = isDemoMode
     ? "Mode Demo Lokal · Tersimpan di browser"
-    : "Terhubung ke Firestore (piptrack)";
+    : "Firestore Connected (piptrack)";
 
   renderAll();
   checkBackgroundReleaseOnce();
@@ -192,8 +192,8 @@ function renderKpi() {
     }, 0);
 
   document.getElementById("kpi-models").textContent = totalModels;
-  document.getElementById("kpi-stock").textContent = totalStock;
-  document.getElementById("kpi-today-prod").textContent = todayProd;
+  document.getElementById("kpi-stock").textContent = totalStock.toLocaleString("id-ID");
+  document.getElementById("kpi-today-prod").textContent = todayProd.toLocaleString("id-ID");
   document.getElementById("kpi-logs").textContent = state.logs.length;
 }
 
@@ -206,30 +206,40 @@ function renderModels() {
   state.models.forEach((m) => {
     const opt = document.createElement("option");
     opt.value = m.id;
-    opt.textContent = `${m.name} (${m.line || "Umum"}) · Siklus #${m.cycle || 1}`;
+    opt.textContent = `${m.name} · ${m.line || "Umum"} [Siklus #${m.cycle || 1}]`;
     select.appendChild(opt);
 
+    const stockNum = Number(m.currentStock || 0);
+    const barPercent = Math.min(100, Math.max(12, Math.round((stockNum % 500) / 5)));
+
     const tile = document.createElement("div");
-    tile.className = "bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3";
+    tile.className = "bg-slate-950/90 border border-slate-800/90 hover:border-cyan-500/35 rounded-2xl p-4 flex flex-col justify-between gap-3.5 transition";
     tile.innerHTML = `
-      <div>
+      <div class="space-y-2.5">
         <div class="flex items-start justify-between gap-2">
           <div>
-            <p class="font-bold text-white text-sm">${escapeHtml(m.name)}</p>
-            <p class="text-xs text-slate-400">${escapeHtml(m.line || "Line Umum")}</p>
+            <p class="font-bold text-white text-sm">${escapeHtml(m.name)} <span class="text-slate-400 font-normal">· ${escapeHtml(m.line || "Line Umum")}</span></p>
+            <p class="text-[11px] text-emerald-400 font-medium mt-0.5">Status Aktif · Siklus #${m.cycle || 1}</p>
           </div>
-          <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold">
-            Siklus #${m.cycle || 1}
+          <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/15 text-cyan-300 border border-cyan-500/30 font-bold shrink-0">
+            #${m.cycle || 1}
           </span>
         </div>
-        <div class="mt-3 px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
-          <span class="text-xs text-slate-400">Stok Aktif</span>
-          <strong class="text-base text-white tabular-nums">${Number(m.currentStock || 0)}</strong>
+
+        <div class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800/80">
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span class="text-slate-400">Stok Berjalan</span>
+            <strong class="text-sm text-white font-mono tabular-nums">${stockNum.toLocaleString("id-ID")} unit</strong>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" style="width: ${barPercent}%"></div>
+          </div>
         </div>
       </div>
+
       <button type="button" data-reset-id="${m.id}"
-        class="w-full py-2 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold transition">
-        Mulai Siklus Baru (Dari 0)
+        class="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 border border-slate-800 hover:border-rose-500/35 text-xs font-semibold transition">
+        ▷ Mulai Siklus Baru (Dari 0)
       </button>
     `;
     grid.appendChild(tile);
@@ -266,17 +276,17 @@ function renderHistory() {
 
   filtered.forEach((l) => {
     const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40";
+    tr.className = "hover:bg-slate-800/40 transition";
     tr.innerHTML = `
-      <td class="py-2.5 px-3 whitespace-nowrap">${escapeHtml(l.date)}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap font-mono text-xs">${escapeHtml(l.date)}</td>
       <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(l.modelName)}</td>
-      <td class="py-2.5 px-3 whitespace-nowrap">#${l.cycle || 1}</td>
-      <td class="py-2.5 px-3 tabular-nums">${l.prevStock}</td>
-      <td class="py-2.5 px-3 tabular-nums">${l.todayStock}</td>
-      <td class="py-2.5 px-3 tabular-nums">${l.shipped}</td>
-      <td class="py-2.5 px-3 tabular-nums">${l.damaged}</td>
-      <td class="py-2.5 px-3 font-bold text-blue-300 tabular-nums">${l.production}</td>
-      <td class="py-2.5 px-3 tabular-nums">${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap text-cyan-300 font-semibold">#${l.cycle || 1}</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${l.prevStock}</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${l.todayStock}</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${l.shipped}</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${l.damaged}</td>
+      <td class="py-2.5 px-3 font-bold text-emerald-400 font-mono tabular-nums">+${l.production}</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -334,20 +344,20 @@ function renderReport() {
 function renderUsersTab() {
   const list = document.getElementById("users-role-list");
   list.innerHTML = `
-    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-      <p class="text-xs text-slate-400">Peran</p>
+    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-400">Peran Sistem</span>
       <p class="font-bold text-white text-sm">Admin</p>
-      <p class="text-xs text-slate-400">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</p>
+      <p class="text-xs text-slate-400 leading-relaxed">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</p>
     </div>
-    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-      <p class="text-xs text-slate-400">Peran</p>
+    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Peran Sistem</span>
       <p class="font-bold text-white text-sm">Supervisor</p>
-      <p class="text-xs text-slate-400">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</p>
+      <p class="text-xs text-slate-400 leading-relaxed">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</p>
     </div>
-    <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-      <p class="text-xs text-slate-400">Peran</p>
+    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-blue-400">Peran Sistem</span>
       <p class="font-bold text-white text-sm">Operator</p>
-      <p class="text-xs text-slate-400">Input log harian dan melihat laporan serta riwayat.</p>
+      <p class="text-xs text-slate-400 leading-relaxed">Input log harian dan melihat laporan serta riwayat.</p>
     </div>
   `;
 }
@@ -401,9 +411,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} Siap Digunakan`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Identitas Baru & UI Modern`;
   document.getElementById("release-notes").textContent =
-    "Dilengkapi rumus produksi otomatis, siklus per model mulai dari 0, laporan grup ID & Mandarin dengan override manual, serta ekspor CSV/Excel.";
+    "Hadir dengan logo geometris PipTrack, kartu KPI neon, navigasi mobile-first, rumus produksi otomatis, siklus dari 0, serta laporan bilingual ID & Mandarin.";
   banner.classList.remove("hidden");
 }
 
@@ -413,6 +423,26 @@ function escapeHtml(str) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll(".sub-tab").forEach((b) => {
+    const active = b.dataset.tab === tabName;
+    b.className = active
+      ? "sub-tab inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition"
+      : "sub-tab inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition";
+  });
+
+  document.querySelectorAll(".sub-tab-mobile").forEach((b) => {
+    const active = b.dataset.tab === tabName;
+    b.className = active
+      ? "sub-tab-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-cyan-300 bg-cyan-500/15"
+      : "sub-tab-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-medium text-slate-400";
+  });
+
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+  const target = document.getElementById(`tab-${tabName}`);
+  if (target) target.classList.remove("hidden");
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -458,15 +488,8 @@ document.addEventListener("DOMContentLoaded", () => {
     showLoginScreen();
   });
 
-  document.querySelectorAll(".sub-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".sub-tab").forEach((b) => {
-        b.className = "sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/70 whitespace-nowrap";
-      });
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-      btn.className = "sub-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white whitespace-nowrap";
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
-    });
+  document.querySelectorAll(".sub-tab, .sub-tab-mobile").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
   document.getElementById("add-model-form").addEventListener("submit", async (e) => {
