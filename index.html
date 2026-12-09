@@ -3,198 +3,281 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PipTrack — Produksi & Stok</title>
+  <title>PipTrack — Modern Production & Stock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
 <body>
-  <div id="app">
-    <div id="release-banner" class="release-banner hidden">
-      <div class="release-content">
-        <strong id="release-title">Pembaruan Tersedia</strong>
-        <p id="release-notes"></p>
+  <div id="app" class="app-shell">
+    <!-- Release Banner -->
+    <div id="release-banner" class="release-banner hidden" role="status">
+      <div class="release-banner-inner">
+        <span class="release-dot"></span>
+        <div>
+          <strong id="release-title">Pembaruan Tersedia</strong>
+          <p id="release-notes"></p>
+        </div>
       </div>
-      <button id="dismiss-release-btn" class="btn btn-sm btn-ghost">Tutup</button>
+      <button id="dismiss-release-btn" type="button" class="btn btn-sm btn-ghost-light">Tutup</button>
     </div>
 
-    <section id="login-screen" class="login-wrapper">
-      <div class="login-card">
-        <div class="brand-header">
-          <div class="brand-badge">PT</div>
+    <!-- Login Screen -->
+    <section id="login-screen" class="auth-stage">
+      <div class="auth-glow auth-glow-1"></div>
+      <div class="auth-glow auth-glow-2"></div>
+
+      <div class="auth-card">
+        <div class="brand-lockup">
+          <div class="logo-mark">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 7.5L12 3L20 7.5V16.5L12 21L4 16.5V7.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M12 12L20 7.5M12 12V21M12 12L4 7.5" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          </div>
           <div>
+            <div class="brand-eyebrow">PRODUCTION WORKSPACE</div>
             <h1>PipTrack</h1>
-            <p class="subtitle">Sistem Produksi & Stok Multi-Model</p>
           </div>
         </div>
 
-        <div id="env-status" class="env-pill">Menghubungkan ke Firebase (piptrack)...</div>
+        <p class="auth-lead">
+          Pantau stok harian, siklus produksi per model, dan laporan bilingual grup dalam satu tampilan modern.
+        </p>
 
-        <form id="login-form" class="stack">
-          <label class="field">
-            <span>Email</span>
-            <input id="login-email" type="email" placeholder="nama@perusahaan.com" required />
+        <div id="env-status" class="status-strip">
+          <span class="pulse-dot"></span>
+          <span>Menghubungkan ke Firebase (piptrack)...</span>
+        </div>
+
+        <form id="login-form" class="stack-md">
+          <label class="input-group">
+            <span>Alamat Email</span>
+            <input id="login-email" type="email" autocomplete="email" placeholder="operator@piptrack.app" required />
           </label>
-          <label class="field">
-            <span>Password</span>
-            <input id="login-password" type="password" placeholder="Masukkan password" required />
+          <label class="input-group">
+            <span>Kata Sandi</span>
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
           </label>
-          <button type="submit" class="btn btn-primary">Masuk dengan Akun</button>
+          <button type="submit" class="btn btn-primary btn-lg">Masuk ke Dashboard</button>
         </form>
 
-        <div class="divider"><span>atau</span></div>
+        <div class="or-divider"><span>atau</span></div>
 
-        <button id="demo-mode-btn" type="button" class="btn btn-secondary">
+        <button id="demo-mode-btn" type="button" class="btn btn-surface btn-lg">
           Mode Uji Coba Lokal / Demo
         </button>
-        <p id="login-error" class="error-text hidden"></p>
+
+        <p id="login-error" class="alert-error hidden"></p>
       </div>
     </section>
 
+    <!-- Main App -->
     <section id="main-screen" class="hidden">
-      <header class="topbar">
-        <div class="topbar-left">
-          <div class="brand-badge sm">PT</div>
-          <div>
-            <div class="topbar-title-row">
-              <strong>PipTrack</strong>
-              <span id="session-badge" class="badge"></span>
+      <header class="top-nav">
+        <div class="top-nav-inner">
+          <div class="nav-brand">
+            <div class="logo-mark sm">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 7.5L12 3L20 7.5V16.5L12 21L4 16.5V7.5Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M12 12L20 7.5M12 12V21M12 12L4 7.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+              </svg>
             </div>
-            <small id="sync-status" class="muted">Sinkronisasi siap</small>
+            <div>
+              <div class="nav-title-line">
+                <span class="nav-title">PipTrack</span>
+                <span id="session-badge" class="chip chip-blue"></span>
+              </div>
+              <div id="sync-status" class="nav-sub">Sinkronisasi aktif</div>
+            </div>
+          </div>
+
+          <div class="nav-actions">
+            <button id="export-csv-btn" type="button" class="btn btn-surface btn-sm">
+              Ekspor CSV / Excel
+            </button>
+            <button id="logout-btn" type="button" class="btn btn-ghost btn-sm">
+              Keluar
+            </button>
           </div>
         </div>
-        <div class="topbar-actions">
-          <button id="export-csv-btn" class="btn btn-sm btn-secondary">Ekspor CSV/Excel</button>
-          <button id="logout-btn" class="btn btn-sm btn-ghost">Keluar</button>
+
+        <div class="sub-tabs-wrap">
+          <div class="sub-tabs" role="tablist">
+            <button class="sub-tab active" data-tab="dashboard" role="tab">Input & Siklus</button>
+            <button class="sub-tab" data-tab="report" role="tab">Laporan Grup</button>
+            <button class="sub-tab" data-tab="history" role="tab">Riwayat</button>
+            <button class="sub-tab" data-tab="users" role="tab">Akun & Peran</button>
+          </div>
         </div>
       </header>
 
-      <nav class="tabs">
-        <button class="tab-btn active" data-tab="dashboard">Input & Siklus</button>
-        <button class="tab-btn" data-tab="report">Laporan Grup</button>
-        <button class="tab-btn" data-tab="history">Riwayat</button>
-        <button class="tab-btn" data-tab="users">Akun & Peran</button>
-      </nav>
+      <main class="page-container">
+        <!-- KPI Summary Row -->
+        <section class="kpi-grid" aria-label="Ringkasan Produksi">
+          <article class="kpi-card">
+            <span class="kpi-label">Total Model Aktif</span>
+            <strong id="kpi-models" class="kpi-value">0</strong>
+            <span class="kpi-meta">Multi-line & siklus</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Total Stok Saat Ini</span>
+            <strong id="kpi-stock" class="kpi-value">0</strong>
+            <span class="kpi-meta">Akumulasi unit siap</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Produksi Hari Ini</span>
+            <strong id="kpi-today-prod" class="kpi-value accent-text">0</strong>
+            <span class="kpi-meta">Otomatis + override</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Total Log Tercatat</span>
+            <strong id="kpi-logs" class="kpi-value">0</strong>
+            <span class="kpi-meta">Riwayat tersimpan</span>
+          </article>
+        </section>
 
-      <main class="container">
+        <!-- Tab 1: Input & Siklus -->
         <div id="tab-dashboard" class="tab-panel active">
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-header">
-                <h2>Tambah Model Baru</h2>
+          <div class="bento-2">
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Tambah Model Baru</h2>
+                  <p class="panel-desc">Daftarkan model produk dan stok awal siklus berjalan.</p>
+                </div>
               </div>
-              <form id="add-model-form" class="stack">
-                <label class="field">
+              <form id="add-model-form" class="stack-md">
+                <label class="input-group">
                   <span>Nama Model / Produk</span>
                   <input id="new-model-name" type="text" placeholder="Contoh: Model A-101" required />
                 </label>
-                <div class="grid-2">
-                  <label class="field">
-                    <span>Kategori / Line</span>
+                <div class="row-2">
+                  <label class="input-group">
+                    <span>Line / Kategori</span>
                     <input id="new-model-line" type="text" placeholder="Contoh: Line 1" />
                   </label>
-                  <label class="field">
-                    <span>Stok Awal Siklus (Kemarin)</span>
+                  <label class="input-group">
+                    <span>Stok Awal (Kemarin)</span>
                     <input id="new-model-stock" type="number" min="0" value="0" required />
                   </label>
                 </div>
-                <button type="submit" class="btn btn-primary">Simpan Model</button>
+                <button type="submit" class="btn btn-primary">Tambah Model</button>
               </form>
-            </div>
+            </section>
 
-            <div class="card">
-              <div class="card-header">
-                <h2>Input Harian & Rumus Produksi</h2>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Input Log Harian</h2>
+                  <p class="panel-desc">Produksi dihitung otomatis dari pergerakan stok & pengiriman.</p>
+                </div>
+                <span id="cycle-indicator" class="chip chip-emerald">Siklus #1</span>
               </div>
-              <form id="daily-log-form" class="stack">
-                <label class="field">
+              <form id="daily-log-form" class="stack-md">
+                <label class="input-group">
                   <span>Pilih Model</span>
                   <select id="log-model-select" required></select>
                 </label>
 
-                <div class="grid-2">
-                  <label class="field">
+                <div class="row-2">
+                  <label class="input-group">
                     <span>Tanggal</span>
                     <input id="log-date" type="date" required />
                   </label>
-                  <label class="field">
-                    <span>Stok Kemarin (Otomatis / Edit)</span>
+                  <label class="input-group">
+                    <span>Stok Kemarin</span>
                     <input id="log-prev-stock" type="number" min="0" value="0" required />
                   </label>
                 </div>
 
-                <div class="grid-3">
-                  <label class="field">
-                    <span>Stok Jadi Hari Ini</span>
+                <div class="row-3">
+                  <label class="input-group">
+                    <span>Stok Hari Ini</span>
                     <input id="log-today-stock" type="number" min="0" value="0" required />
                   </label>
-                  <label class="field">
-                    <span>Terkirim / Shipped</span>
+                  <label class="input-group">
+                    <span>Shipped / Kirim</span>
                     <input id="log-shipped" type="number" min="0" value="0" required />
                   </label>
-                  <label class="field">
-                    <span>Rusak / Damaged</span>
+                  <label class="input-group">
+                    <span>Damaged / Rusak</span>
                     <input id="log-damaged" type="number" min="0" value="0" required />
                   </label>
                 </div>
 
-                <div class="formula-box">
+                <div class="calc-banner">
                   <div>
-                    <small class="muted">Rumus: Stok Hari Ini + Shipped + Damaged - Stok Kemarin</small>
-                    <div class="formula-value">Hasil Produksi: <strong id="calc-production">0</strong></div>
+                    <div class="calc-formula">Stok Hari Ini + Shipped + Damaged − Stok Kemarin</div>
+                    <div class="calc-result-row">
+                      <span>Estimasi Produksi:</span>
+                      <strong id="calc-production">0</strong>
+                    </div>
                   </div>
-                  <span id="cycle-indicator" class="badge">Siklus #1</span>
+                  <button type="submit" class="btn btn-primary">Simpan Log</button>
                 </div>
-
-                <button type="submit" class="btn btn-primary">Simpan Log Harian</button>
               </form>
-            </div>
+            </section>
           </div>
 
-          <div class="card mt-16">
-            <div class="card-header">
-              <h2>Daftar Model & Siklus Aktif</h2>
-              <small class="muted">Reset siklus memulai hitungan dari 0 tanpa menghapus riwayat lama</small>
+          <section class="panel mt-20">
+            <div class="panel-head">
+              <div>
+                <h2>Model & Siklus Aktif</h2>
+                <p class="panel-desc">Mulai siklus baru dari 0 tanpa menghapus riwayat transaksi sebelumnya.</p>
+              </div>
             </div>
-            <div id="models-list" class="model-grid"></div>
-          </div>
+            <div id="models-list" class="models-grid"></div>
+          </section>
         </div>
 
+        <!-- Tab 2: Laporan Grup -->
         <div id="tab-report" class="tab-panel">
-          <div class="card">
-            <div class="card-header">
-              <h2>Laporan Grup (ID & 中文)</h2>
-              <button id="copy-report-btn" class="btn btn-sm btn-primary">Salin Laporan</button>
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Laporan Grup (ID & 中文)</h2>
+                <p class="panel-desc">Sesuaikan angka manual khusus teks laporan tanpa mengubah log asli.</p>
+              </div>
+              <button id="copy-report-btn" type="button" class="btn btn-primary btn-sm">Salin Teks Laporan</button>
             </div>
 
-            <div class="grid-2">
-              <label class="field">
+            <div class="row-2 mb-14">
+              <label class="input-group">
                 <span>Tanggal Laporan</span>
                 <input id="report-date" type="date" />
               </label>
-              <div class="field">
-                <span>Override Manual Produksi (Khusus Teks Laporan)</span>
-                <div class="override-row">
+              <div class="input-group">
+                <span>Override Angka Produksi (Opsional)</span>
+                <div class="override-controls">
                   <select id="override-log-select"></select>
-                  <input id="override-value-input" type="number" placeholder="Angka manual" />
-                  <button id="apply-override-btn" type="button" class="btn btn-sm btn-secondary">Terapkan</button>
-                  <button id="clear-override-btn" type="button" class="btn btn-sm btn-ghost">Reset</button>
+                  <input id="override-value-input" type="number" placeholder="Angka" />
+                  <button id="apply-override-btn" type="button" class="btn btn-surface btn-sm">Set</button>
+                  <button id="clear-override-btn" type="button" class="btn btn-ghost btn-sm">Reset</button>
                 </div>
               </div>
             </div>
 
-            <textarea id="report-output" class="report-textarea" rows="14" readonly></textarea>
-          </div>
+            <textarea id="report-output" class="mono-box" rows="13" readonly></textarea>
+          </section>
         </div>
 
+        <!-- Tab 3: Riwayat -->
         <div id="tab-history" class="tab-panel">
-          <div class="card">
-            <div class="card-header">
-              <h2>Riwayat Transaksi & Siklus</h2>
-              <input id="history-search" type="search" class="search-input" placeholder="Cari model, tanggal, atau siklus..." />
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Riwayat Produksi & Siklus</h2>
+                <p class="panel-desc">Filter cepat berdasarkan nama model, tanggal, atau nomor siklus.</p>
+              </div>
+              <input id="history-search" type="search" class="search-box" placeholder="Cari model, tanggal, siklus..." />
             </div>
-            <div class="table-wrap">
+
+            <div class="table-container">
               <table>
                 <thead>
                   <tr>
@@ -212,25 +295,30 @@
                 <tbody id="history-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
         </div>
 
+        <!-- Tab 4: Akun & Peran -->
         <div id="tab-users" class="tab-panel">
-          <div class="card">
-            <div class="card-header">
-              <h2>Manajemen Akun & Peran (Multi-User)</h2>
-              <small class="muted">Struktur peran siap dikembangkan untuk banyak akun</small>
-            </div>
-            <div class="stack">
-              <div class="info-box">
-                <strong>Akun Aktif:</strong> <span id="active-user-info">-</span>
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Akun & Peran Multi-User</h2>
+                <p class="panel-desc">Terhubung ke Firebase Authentication & Firestore dengan isolasi <code>userId</code>.</p>
               </div>
-              <p class="muted">
-                Tambahkan pengguna baru di Firebase Console → Authentication → Users. Setiap dokumen data menyertakan <code>userId</code> agar selaras dengan aturan keamanan <code>request.auth != null && request.auth.uid == userId</code>.
-              </p>
-              <div id="users-role-list" class="stack"></div>
             </div>
-          </div>
+
+            <div class="stack-md">
+              <div class="surface-tile">
+                <span class="muted-label">Sesi Aktif</span>
+                <strong id="active-user-info">-</strong>
+              </div>
+              <p class="helper-copy">
+                Kelola daftar pengguna di Firebase Console → Authentication → Users. Setiap dokumen menyimpan field <code>userId</code> agar selaras dengan aturan keamanan <code>request.auth != null && request.auth.uid == userId</code>.
+              </p>
+              <div id="users-role-list" class="role-grid"></div>
+            </div>
+          </section>
         </div>
       </main>
     </section>

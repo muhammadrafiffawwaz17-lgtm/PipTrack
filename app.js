@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.2.0";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
 
@@ -41,24 +41,24 @@ function initFirebaseSafe() {
       }
       auth = firebase.auth();
       db = firebase.firestore();
-      envStatus.textContent = `Firebase siap (${firebaseConfig.projectId}) — v${APP_VERSION}`;
+      envStatus.innerHTML = `<span class="pulse-dot"></span><span>Firebase siap (${firebaseConfig.projectId}) · v${APP_VERSION}</span>`;
 
       auth.onAuthStateChanged(async (user) => {
         if (user) {
           isDemoMode = false;
           currentUser = user;
           await loadCloudData();
-          showMainApp(`${user.email || user.uid} (Cloud)`, "Admin / Operator");
+          showMainApp(`${user.email || user.uid} · Cloud`, "Admin / Operator");
         } else if (!isDemoMode) {
           currentUser = null;
           showLoginScreen();
         }
       });
     } else {
-      envStatus.textContent = "Mode Lokal siap — gunakan Mode Uji Coba Lokal / Demo";
+      envStatus.innerHTML = `<span class="pulse-dot"></span><span>Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo</span>`;
     }
-  } catch (err) {
-    envStatus.textContent = "Fallback Lokal aktif (cek koneksi/auth Firebase)";
+  } catch (_) {
+    envStatus.innerHTML = `<span class="pulse-dot"></span><span>Fallback Lokal aktif</span>`;
   }
 }
 
@@ -145,9 +145,9 @@ function showMainApp(sessionLabel, roleLabel) {
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("main-screen").classList.remove("hidden");
   document.getElementById("session-badge").textContent = sessionLabel;
-  document.getElementById("active-user-info").textContent = `${sessionLabel} — Peran: ${roleLabel}`;
+  document.getElementById("active-user-info").textContent = `${sessionLabel} · Peran: ${roleLabel}`;
   document.getElementById("sync-status").textContent = isDemoMode
-    ? "Mode Demo Lokal (tersimpan di browser)"
+    ? "Mode Demo Lokal · Tersimpan di browser"
     : "Terhubung ke Firestore (piptrack)";
 
   renderAll();
@@ -177,6 +177,26 @@ function syncPrevStockFromSelectedModel() {
   updateFormulaPreview();
 }
 
+function renderKpi() {
+  const totalModels = state.models.length;
+  const totalStock = state.models.reduce((acc, m) => acc + Number(m.currentStock || 0), 0);
+  const todayStr = todayISO();
+  const todayProd = state.logs
+    .filter((l) => l.date === todayStr)
+    .reduce((acc, l) => {
+      const val =
+        l.manualOverride !== null && l.manualOverride !== undefined
+          ? Number(l.manualOverride)
+          : Number(l.production || 0);
+      return acc + val;
+    }, 0);
+
+  document.getElementById("kpi-models").textContent = totalModels;
+  document.getElementById("kpi-stock").textContent = totalStock;
+  document.getElementById("kpi-today-prod").textContent = todayProd;
+  document.getElementById("kpi-logs").textContent = state.logs.length;
+}
+
 function renderModels() {
   const select = document.getElementById("log-model-select");
   const grid = document.getElementById("models-list");
@@ -186,25 +206,30 @@ function renderModels() {
   state.models.forEach((m) => {
     const opt = document.createElement("option");
     opt.value = m.id;
-    opt.textContent = `${m.name} (${m.line || "Umum"}) — Siklus #${m.cycle || 1}`;
+    opt.textContent = `${m.name} (${m.line || "Umum"}) · Siklus #${m.cycle || 1}`;
     select.appendChild(opt);
 
-    const card = document.createElement("div");
-    card.className = "model-card";
-    card.innerHTML = `
-      <div class="model-card-top">
-        <div>
-          <strong>${escapeHtml(m.name)}</strong>
-          <div class="muted">${escapeHtml(m.line || "Line Umum")}</div>
+    const tile = document.createElement("div");
+    tile.className = "model-tile";
+    tile.innerHTML = `
+      <div>
+        <div class="model-tile-head">
+          <div>
+            <div class="model-tile-title">${escapeHtml(m.name)}</div>
+            <div class="model-tile-line">${escapeHtml(m.line || "Line Umum")}</div>
+          </div>
+          <span class="chip chip-blue">Siklus #${m.cycle || 1}</span>
         </div>
-        <span class="badge">Siklus #${m.cycle || 1}</span>
+        <div class="model-stock-box" style="margin-top:12px;">
+          <span>Stok Aktif</span>
+          <strong>${Number(m.currentStock || 0)}</strong>
+        </div>
       </div>
-      <div>Stok Aktif Saat Ini: <strong>${Number(m.currentStock || 0)}</strong></div>
-      <button type="button" class="btn btn-sm btn-danger" data-reset-id="${m.id}">
+      <button type="button" class="btn btn-sm btn-danger-soft" data-reset-id="${m.id}">
         Mulai Siklus Baru (Dari 0)
       </button>
     `;
-    grid.appendChild(card);
+    grid.appendChild(tile);
   });
 
   grid.querySelectorAll("[data-reset-id]").forEach((btn) => {
@@ -240,14 +265,14 @@ function renderHistory() {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${escapeHtml(l.date)}</td>
-      <td>${escapeHtml(l.modelName)}</td>
+      <td><strong>${escapeHtml(l.modelName)}</strong></td>
       <td>#${l.cycle || 1}</td>
       <td>${l.prevStock}</td>
       <td>${l.todayStock}</td>
       <td>${l.shipped}</td>
       <td>${l.damaged}</td>
       <td><strong>${l.production}</strong></td>
-      <td>${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "-"}</td>
+      <td>${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -305,13 +330,26 @@ function renderReport() {
 function renderUsersTab() {
   const list = document.getElementById("users-role-list");
   list.innerHTML = `
-    <div class="info-box"><strong>Admin</strong> — Akses penuh: input harian, reset siklus model, edit laporan manual, ekspor data.</div>
-    <div class="info-box"><strong>Supervisor</strong> — Input harian, penyesuaian laporan grup, dan ekspor riwayat.</div>
-    <div class="info-box"><strong>Operator</strong> — Input log harian dan melihat laporan/riwayat.</div>
+    <div class="surface-tile">
+      <span class="muted-label">Peran Sistem</span>
+      <strong>Admin</strong>
+      <span class="helper-copy">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</span>
+    </div>
+    <div class="surface-tile">
+      <span class="muted-label">Peran Sistem</span>
+      <strong>Supervisor</strong>
+      <span class="helper-copy">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</span>
+    </div>
+    <div class="surface-tile">
+      <span class="muted-label">Peran Sistem</span>
+      <strong>Operator</strong>
+      <span class="helper-copy">Input log harian dan melihat laporan serta riwayat.</span>
+    </div>
   `;
 }
 
 function renderAll() {
+  renderKpi();
   renderModels();
   renderHistory();
   renderReport();
@@ -359,9 +397,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} Siap Digunakan`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Modern UI`;
   document.getElementById("release-notes").textContent =
-    "Dilengkapi rumus produksi otomatis, siklus per model mulai dari 0, laporan grup ID & Mandarin dengan override manual, serta ekspor CSV/Excel.";
+    "Antarmuka diperbarui dengan ringkasan KPI, tata letak kartu modern, rumus otomatis, siklus dari 0, laporan ID & Mandarin dengan override manual, serta ekspor CSV/Excel.";
   banner.classList.remove("hidden");
 }
 
@@ -416,9 +454,9 @@ document.addEventListener("DOMContentLoaded", () => {
     showLoginScreen();
   });
 
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
+  document.querySelectorAll(".sub-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
