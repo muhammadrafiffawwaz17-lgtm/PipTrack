@@ -8,7 +8,8 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.2.0";
+const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
 
@@ -30,6 +31,62 @@ const TAB_LABELS = {
   history: "Riwayat Transaksi",
   users: "Akun & Peran"
 };
+
+// Automatic Cache Purge & Service Worker Registration (GloveTrack Architecture)
+async function setupAutoCacheAndSW() {
+  try {
+    const savedVersion = localStorage.getItem(VERSION_KEY);
+    if (savedVersion !== APP_VERSION) {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      localStorage.setItem(VERSION_KEY, APP_VERSION);
+    }
+
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.register("./sw.js?v=" + APP_VERSION, {
+        updateViaCache: "none"
+      });
+      await reg.update();
+
+      reg.addEventListener("updatefound", () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener("statechange", () => {
+          if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+            newWorker.postMessage({ type: "SKIP_WAITING" });
+          }
+        });
+      });
+
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!refreshing) {
+          refreshing = true;
+          window.location.reload();
+        }
+      });
+    }
+  } catch (err) {
+    console.warn("Cache/SW sync info:", err);
+  }
+}
+
+async function manualPurgeAndReload() {
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch (_) {}
+  localStorage.setItem(VERSION_KEY, APP_VERSION);
+  window.location.reload();
+}
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -345,8 +402,7 @@ function renderReport() {
     lines.push(`Total Produksi / 总产量: ${totalProd}`);
   }
 
-  document.getElementById("report-output").value = lines.join("
-");
+  document.getElementById("report-output").value = lines.join("\n");
 }
 
 function renderUsersTab() {
@@ -405,10 +461,9 @@ function exportCsv() {
   const csvContent =
     [headers, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-      .join("
-");
+      .join("\n");
 
-  const blob = new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -420,9 +475,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Navigasi Samping & Siap Instal`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Pembersihan Cache Otomatis Aktif`;
   document.getElementById("release-notes").textContent =
-    "Dilengkapi menu garis tiga di tepi kiri, status Cloud Singkron bersih, serta dukungan instalasi aplikasi ke layar utama.";
+    "Cache versi lama kini dibersihkan otomatis saat aplikasi dibuka, dan menu garis tiga di tepi kiri sudah siap digunakan.";
   banner.classList.remove("hidden");
 }
 
@@ -437,13 +492,17 @@ function escapeHtml(str) {
 function openDrawer() {
   const drawer = document.getElementById("left-drawer");
   const backdrop = document.getElementById("sidebar-backdrop");
+  if (!drawer || !backdrop) return;
   drawer.classList.remove("-translate-x-full");
+  drawer.classList.add("translate-x-0");
   backdrop.classList.remove("hidden");
 }
 
 function closeDrawer() {
   const drawer = document.getElementById("left-drawer");
   const backdrop = document.getElementById("sidebar-backdrop");
+  if (!drawer || !backdrop) return;
+  drawer.classList.remove("translate-x-0");
   drawer.classList.add("-translate-x-full");
   backdrop.classList.add("hidden");
 }
@@ -484,17 +543,39 @@ async function triggerInstallApp() {
   document.getElementById("header-install-btn")?.classList.add("hidden");
 }
 
+// Jalankan pembersihan cache otomatis segera saat skrip dimuat
+setupAutoCacheAndSW();
+
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("log-date").value = todayISO();
   document.getElementById("report-date").value = todayISO();
   loadLocalState();
   initFirebaseSafe();
 
-  document.getElementById("open-drawer-btn").addEventListener("click", openDrawer);
-  document.getElementById("close-drawer-btn").addEventListener("click", closeDrawer);
-  document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
-  document.getElementById("install-app-btn").addEventListener("click", triggerInstallApp);
-  document.getElementById("header-install-btn").addEventListener("click", triggerInstallApp);
+  const openBtn = document.getElementById("open-drawer-btn");
+  const closeBtn = document.getElementById("close-drawer-btn");
+  const backdrop = document.getElementById("sidebar-backdrop");
+
+  if (openBtn) {
+    openBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openDrawer();
+    });
+  }
+  if (closeBtn) {
+    closeBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      closeDrawer();
+    });
+  }
+  if (backdrop) {
+    backdrop.addEventListener("click", closeDrawer);
+  }
+
+  document.getElementById("install-app-btn")?.addEventListener("click", triggerInstallApp);
+  document.getElementById("header-install-btn")?.addEventListener("click", triggerInstallApp);
+  document.getElementById("force-refresh-btn")?.addEventListener("click", manualPurgeAndReload);
 
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();

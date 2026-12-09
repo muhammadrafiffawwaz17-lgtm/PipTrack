@@ -3,14 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="theme-color" content="#060a12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PipTrack" />
   <title>PipTrack — Production & Stock Workspace</title>
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.json?v=2.2.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=2.2.0" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=2.2.0" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -39,8 +42,8 @@
   </div>
 
   <div id="app">
-    <!-- Release Notes Banner -->
-    <div id="release-banner" class="hidden bg-gradient-to-r from-blue-600 via-cyan-600 to-emerald-600 text-white px-4 py-3 border-b border-white/15">
+    <!-- Release Notes Banner (One-time post-update) -->
+    <div id="release-banner" class="hidden relative z-40 bg-gradient-to-r from-blue-600 via-cyan-600 to-emerald-600 text-white px-4 py-3 border-b border-white/15">
       <div class="max-w-7xl mx-auto flex items-center justify-between gap-4">
         <div class="flex items-start gap-2.5">
           <span class="w-2 h-2 rounded-full bg-white mt-1.5 shrink-0 animate-pulse"></span>
@@ -60,7 +63,7 @@
       <div class="w-full max-w-md bg-slate-900/85 backdrop-blur-xl border border-slate-800/90 rounded-3xl p-7 shadow-2xl space-y-6">
         <div class="flex items-center gap-3.5">
           <div class="w-13 h-13 p-2 rounded-2xl bg-slate-950 border border-cyan-500/30 shadow-lg shadow-cyan-500/15 flex items-center justify-center">
-            <img src="./icon-192.png" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
+            <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
           </div>
           <div>
             <span class="text-[10px] font-bold tracking-[0.18em] text-cyan-400 uppercase">Production & Stock</span>
@@ -110,18 +113,18 @@
     <!-- Main Dashboard View -->
     <section id="main-screen" class="hidden min-h-screen flex">
       <!-- Sidebar Backdrop (Mobile) -->
-      <div id="sidebar-backdrop" class="hidden fixed inset-0 z-40 bg-black/65 backdrop-blur-xs lg:hidden"></div>
+      <div id="sidebar-backdrop" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"></div>
 
       <!-- Left Navigation Drawer (Garis 3 di tepi kiri) -->
-      <aside id="left-drawer" class="fixed inset-y-0 left-0 z-50 w-68 bg-[#080d18]/98 backdrop-blur-xl border-r border-slate-800/90 transform -translate-x-full lg:translate-x-0 lg:static lg:shrink-0 transition-transform duration-200 ease-out flex flex-col justify-between p-4">
+      <aside id="left-drawer" class="fixed inset-y-0 left-0 z-50 w-72 bg-[#080d18] border-r border-slate-800/90 transform -translate-x-full lg:translate-x-0 lg:static lg:shrink-0 transition-transform duration-200 ease-out flex flex-col justify-between p-4 shadow-2xl lg:shadow-none">
         <div class="space-y-6">
           <!-- Brand Header inside Drawer -->
           <div class="flex items-center justify-between gap-2 px-1">
             <div class="flex items-center gap-3">
-              <img src="./icon-192.png" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
+              <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
               <div>
                 <span class="font-extrabold text-base tracking-tight text-white block leading-tight">PipTrack</span>
-                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace</span>
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace v2.2</span>
               </div>
             </div>
             <button id="close-drawer-btn" type="button" aria-label="Tutup Menu" class="lg:hidden p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
@@ -132,19 +135,19 @@
           <!-- Menu Items -->
           <nav class="space-y-1.5" aria-label="Navigasi Utama">
             <p class="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">Menu Utama</p>
-            <button class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition" data-tab="dashboard">
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition" data-tab="dashboard">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
               <span>Input & Siklus</span>
             </button>
-            <button class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="report">
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="report">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
               <span>Laporan Grup (ID/中文)</span>
             </button>
-            <button class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="history">
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="history">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               <span>Riwayat Transaksi</span>
             </button>
-            <button class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="users">
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="users">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
               <span>Akun & Peran</span>
             </button>
@@ -163,6 +166,11 @@
             <span>Ekspor CSV</span>
           </button>
 
+          <button id="force-refresh-btn" type="button" class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-cyan-300 text-xs font-semibold border border-cyan-500/25 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            <span>Segarkan Cache Aplikasi</span>
+          </button>
+
           <button id="logout-btn" type="button" class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900/60 hover:bg-rose-500/15 hover:text-rose-300 hover:border-rose-500/30 text-slate-400 text-xs font-semibold border border-slate-800 transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h5a2 2 0 012 2v1"/></svg>
             <span>Keluar</span>
@@ -173,19 +181,20 @@
       <!-- Content Wrapper -->
       <div class="flex-1 min-w-0 flex flex-col">
         <!-- Top Header with Hamburger (Garis 3 di tepi kiri) -->
-        <header class="sticky top-0 z-30 bg-[#080d18]/85 backdrop-blur-xl border-b border-slate-800/80">
+        <header class="sticky top-0 z-30 bg-[#080d18]/90 backdrop-blur-xl border-b border-slate-800/80">
           <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-3">
-              <!-- Hamburger Button (Garis 3) -->
-              <button id="open-drawer-btn" type="button" aria-label="Buka Menu" class="lg:hidden p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <!-- Hamburger Button (Garis 3 - touch area diperbesar & z-index tinggi) -->
+              <button id="open-drawer-btn" type="button" aria-label="Buka Menu"
+                class="lg:hidden relative z-10 w-10 h-10 flex items-center justify-center rounded-xl bg-slate-900 active:bg-slate-700 hover:bg-slate-800 text-slate-100 border border-slate-700/90 transition cursor-pointer touch-manipulation">
+                <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
                 </svg>
               </button>
 
               <!-- Brand Logo & Clean Status -->
               <div class="flex items-center gap-3">
-                <img src="./icon-192.png" alt="Logo PipTrack" class="w-9 h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
+                <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
                 <div>
                   <div class="flex items-center gap-2">
                     <span class="font-extrabold text-base tracking-tight text-white">PipTrack</span>
@@ -468,6 +477,6 @@
     </section>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2.2.0"></script>
 </body>
 </html>
