@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.8.0";
+const APP_VERSION = "2.8.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -115,34 +115,22 @@ async function checkForAppUpdate(manualClick = false) {
       await Promise.all(keys.filter((k) => !k.includes(APP_VERSION)).map((k) => caches.delete(k)));
     }
 
-    if ("serviceWorker" in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg) {
-        await reg.update();
-        if (reg.waiting) {
-          pendingServiceWorker = reg.waiting;
-          showUpdateAvailableBanner("Versi Baru Siap");
-          return;
-        }
-      }
-    }
-
     const res = await fetch("./manifest.json?ts=" + Date.now(), { cache: "no-store" });
     if (res.ok) {
       const remoteManifest = await res.json();
       const remoteVer = String(remoteManifest.version || "").trim();
       if (remoteVer && remoteVer !== APP_VERSION) {
-        showUpdateAvailableBanner("v" + remoteVer);
+        await applyUpdateAndExitNotice();
         return;
       }
     }
 
     if (manualClick) {
-      alert(`Aplikasi Anda sudah menggunakan versi terbaru (v${APP_VERSION}). Cache lama telah dibersihkan otomatis.`);
+      showActionToast(`Aplikasi sudah di versi terbaru (v${APP_VERSION})`, "info");
     }
   } catch (_) {
     if (manualClick) {
-      alert(`Tidak dapat terhubung ke server pembaruan. Anda tetap dapat menggunakan versi saat ini (v${APP_VERSION}).`);
+      showActionToast(`Tidak dapat memeriksa pembaruan (tetap di v${APP_VERSION})`, "warning");
     }
   }
 }
@@ -1123,12 +1111,23 @@ function renderHistory() {
   });
 }
 
+function formatCompactReportTimestamp(dateStr) {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+  const parts = String(dateStr || todayISO()).split("-");
+  const formattedDate = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : (dateStr || todayISO());
+  return `${formattedDate} ${hh}:${mm}:${ss}`;
+}
+
 function renderReport() {
   const dateVal = document.getElementById("report-date").value || todayISO();
   const overrideSelect = document.getElementById("override-log-select");
   const dayLogs = state.logs.filter((l) => l.date === dateVal);
   const dayMos = state.moList.filter((m) => m.date === dateVal);
 
+  const prevOverrideId = overrideSelect.value;
   overrideSelect.innerHTML = "";
   dayLogs.forEach((l) => {
     const opt = document.createElement("option");
@@ -1136,6 +1135,9 @@ function renderReport() {
     opt.textContent = `${l.modelName} (Auto: ${l.production})`;
     overrideSelect.appendChild(opt);
   });
+  if (prevOverrideId && dayLogs.some((l) => l.id === prevOverrideId)) {
+    overrideSelect.value = prevOverrideId;
+  }
 
   const selectedId = overrideSelect.value;
   const selectedLog = dayLogs.find((l) => l.id === selectedId);
@@ -1144,69 +1146,83 @@ function renderReport() {
       ? selectedLog.manualOverride
       : "";
 
+  // Hitung target MO per model
+  const seenMoModel = new Map();
+  state.moList.forEach((m) => {
+    const key = `${String(m.moNumber || m.id)}__${String(m.modelId || m.modelName)}`;
+    const units = getMoProductTargetUnits(m);
+    if (!seenMoModel.has(key) || units > seenMoModel.get(key).units) {
+      seenMoModel.set(key, { modelId: m.modelId, modelName: m.modelName, units });
+    }
+  });
+  const moTargetByModel = new Map();
+  seenMoModel.forEach((entry) => {
+    const mKey = entry.modelId || entry.modelName;
+    moTargetByModel.set(mKey, (moTargetByModel.get(mKey) || 0) + entry.units);
+  });
+
+  const allProdByModel = new Map();
+  state.logs.forEach((l) => {
+    const val = Math.max(
+      0,
+      l.manualOverride !== null && l.manualOverride !== undefined
+        ? Number(l.manualOverride)
+        : Number(l.production || 0)
+    );
+    const mKey = l.modelId || l.modelName;
+    allProdByModel.set(mKey, (allProdByModel.get(mKey) || 0) + val);
+  });
+
+  const modelOrder = [];
+  const seenModelKeys = new Set();
+  state.models.forEach((m) => {
+    if (!seenModelKeys.has(m.id)) {
+      seenModelKeys.add(m.id);
+      modelOrder.push({ key: m.id, name: m.name, stock: Number(m.currentStock || 0) });
+    }
+  });
+  dayLogs.forEach((l) => {
+    const k = l.modelId || l.modelName;
+    if (!seenModelKeys.has(k)) {
+      seenModelKeys.add(k);
+      modelOrder.push({ key: k, name: l.modelName, stock: Number(l.todayStock || 0) });
+    }
+  });
+
   const lines = [
-    `LAPORAN HARIAN PRODUKSI, MO MATERIAL & SISA STOK / 生产、MO来料与库存日报`,
-    `Tanggal / 日期: ${dateVal}`,
-    `========================================`
+    "LAPORAN PRODUKSI KABINET",
+    "橱柜生产报告",
+    "------------------------------"
   ];
 
-  let totalProd = 0;
-  let totalMoIn = 0;
+  modelOrder.forEach((mInfo) => {
+    const mLogs = dayLogs.filter((l) => (l.modelId || l.modelName) === mInfo.key || l.modelName === mInfo.name);
+    const prodToday = mLogs.reduce((sum, l) => {
+      const v = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
+      return sum + v;
+    }, 0);
+    const produkJadi = mLogs.length ? Number(mLogs[0].todayStock ?? mInfo.stock ?? 0) : Number(mInfo.stock || 0);
+    const produkRusak = mLogs.reduce((sum, l) => sum + Number(l.damaged || 0), 0);
+    const produkDikirim = mLogs.reduce((sum, l) => sum + Number(l.shipped || 0), 0);
+    const targetMo = moTargetByModel.get(mInfo.key) || moTargetByModel.get(mInfo.name) || 0;
+    const totalDone = allProdByModel.get(mInfo.key) || allProdByModel.get(mInfo.name) || 0;
+    const belumJadi = targetMo > 0 ? Math.max(0, targetMo - totalDone) : 0;
 
-  if (!dayLogs.length && !dayMos.length) {
-    lines.push("Belum ada log produksi maupun MO material datang pada tanggal ini / 当日暂无记录。");
-  } else {
-    if (dayLogs.length) {
-      lines.push(`[1. HASIL PRODUKSI & PEMAKAIAN MATERIAL / 生产产量与物料消耗]`);
-      dayLogs.forEach((l) => {
-        const effectiveProd =
-          l.manualOverride !== null && l.manualOverride !== undefined
-            ? Number(l.manualOverride)
-            : Number(l.production);
-        totalProd += effectiveProd;
-        const overrideTag =
-          l.manualOverride !== null && l.manualOverride !== undefined ? " [Manual / 手动]" : "";
-        lines.push(
-          `• ${l.modelName} (Siklus/周期 #${l.cycle || 1}): Produksi/产量 ${effectiveProd}${overrideTag} | Stok Jadi/成品库存 ${l.todayStock} | Kirim/发货 ${l.shipped} | Rusak/不良 ${l.damaged}`
-        );
-        if (Array.isArray(l.deductions) && l.deductions.length) {
-          l.deductions.forEach((d) => {
-            lines.push(
-              `   ↳ Pakai Material/物料消耗 [${d.code}] ${d.name} (${d.ratio}x): -${d.usedQty} pcs`
-            );
-          });
-        }
-      });
-    }
+    lines.push(`[${mInfo.name}]`);
+    lines.push(`Produksi (今日产量): ${prodToday}`);
+    lines.push(`Produk Jadi (成品数量): ${produkJadi}`);
+    lines.push(`Belum Jadi (未完成的产品): ${belumJadi}`);
+    lines.push(`Produk Rusak (损坏的产品): ${produkRusak}`);
+    lines.push(`Produk Dikirim (产品今天发货): ${produkDikirim}`);
+    lines.push("------------------------------");
+  });
 
-    if (dayMos.length) {
-      lines.push(`----------------------------------------`);
-      lines.push(`[2. MO LIST MATERIAL DATANG (PENGAMBILAN) / MO来料与领料清单]`);
-      dayMos.forEach((m) => {
-        const qty = Number(m.qty || 0);
-        totalMoIn += qty;
-        const noteStr = m.note ? ` | Ket: ${m.note}` : "";
-        lines.push(
-          `• MO: ${m.moNumber} | ${m.modelName} | [${m.materialCode}] ${m.materialName}: +${qty} pcs${noteStr}`
-        );
-      });
-    }
-
-    if (state.bomMaterials.length) {
-      lines.push(`----------------------------------------`);
-      lines.push(`[3. SISA STOK MATERIAL TERKINI / 当前物料结余库存]`);
-      state.bomMaterials.forEach((b) => {
-        lines.push(
-          `• ${b.modelName} — [${b.code}] ${b.name} (${b.usagePerUnit}x): Sisa/结余 ${b.stock} pcs`
-        );
-      });
-    }
-
-    lines.push(`========================================`);
-    lines.push(`Total Produksi / 总产量: ${totalProd} unit`);
-    lines.push(`Total MO Material Datang / 总MO来料: ${totalMoIn} pcs`);
+  if (!modelOrder.length) {
+    lines.push("Belum ada data model.");
+    lines.push("------------------------------");
   }
 
+  lines.push(formatCompactReportTimestamp(dateVal));
   document.getElementById("report-output").value = lines.join("\n");
 }
 
@@ -2141,11 +2157,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const txt = document.getElementById("report-output").value;
     try {
       await navigator.clipboard.writeText(txt);
-      alert("Laporan harian berhasil disalin!");
+      showActionToast("Laporan harian berhasil disalin", "info");
     } catch (_) {
       document.getElementById("report-output").select();
       document.execCommand("copy");
-      alert("Laporan harian disalin!");
+      showActionToast("Laporan harian berhasil disalin", "info");
     }
   });
 
