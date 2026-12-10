@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.7.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1027,8 +1027,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Auto-Rotasi Kartu Material (0°/180°/90°/270°):</strong> Foto label yang terbalik atau miring otomatis diputar ke arah baca yang benar sebelum OCR.</li>
-      <li><strong>Ekstraksi Akurat Kode, Nama &amp; Spec Hiron:</strong> Otomatis membaca <em>Kode Material</em>, <em>Nama Material</em> (bersih tanpa teks Mandarin &amp; tanpa tanda kurung), serta <em>Spec</em>.</li>
+      <li><strong>Pembaca Kartu Material Semua Orientasi &amp; Format:</strong> Menguji orientasi 90°/270°/0°/180° penuh beserta kontras teks tinggi untuk kartu yang miring/vertikal seperti foto di atas.</li>
+      <li><strong>Ekstraksi Bersih Nama, Kode &amp; Spec:</strong> Otomatis membuang teks di dalam tanda kurung &amp; karakter Mandarin (mis. <em>Rear Extruder Frame With Blue PVC Rear Panel</em>) serta mengisi kolom <em>Spec</em>.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1036,29 +1036,31 @@ function checkBackgroundReleaseOnce() {
 }
 
 function cleanMaterialTextNoParens(text) {
-  let s = String(text || "");
+  let s = String(text || "").replace(/\s+/g, " ").trim();
+  // Remove complete parenthesized segments across newlines/spaces, e.g. (后柜口/蓝色 PVC,后部-300C)
   s = s.replace(/\([^)]*\)/g, " ").replace(/（[^）]*）/g, " ");
-  s = s.replace(/[\(（][^\）)]*$/g, " ");
+  // Remove any unclosed opening parenthesis to end of string
+  s = s.replace(/[\(（][^\)）]*$/g, " ");
+  // Remove any stray closing parenthesis from start
+  s = s.replace(/^[^\(（]*[\)）]/g, " ");
+  // Remove all CJK / Mandarin characters and CJK punctuation
   s = s.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g, " ");
-  s = s.replace(/[()（）\[\]{}<>«»|~^=]/g, " ");
+  // Remove stray brackets or OCR noise symbols
+  s = s.replace(/[()（）\[\]{}<>«»|~^=—–_]/g, " ");
   return s.replace(/\s{2,}/g, " ").trim();
 }
 
 function isLikelyOcrNoise(str) {
   const s = String(str || "").trim();
-  if (!s || s.length < 2) return true;
-  if (/^[a-z]{3}$/.test(s) && !/[aeiou]/i.test(s)) return true;
+  if (!s || s.length < 3) return true;
   if (/^(.)\1{2,}$/i.test(s)) return true;
   if (/[=<>«»|~^]/.test(s)) return true;
-  const symbolCount = (s.match(/[^a-zA-Z0-9\s.,/-]/g) || []).length;
-  if (symbolCount >= 2) return true;
   const tokens = s.split(/\s+/);
-  const weirdTokens = tokens.filter(
-    (t) =>
-      /[a-z][A-Z]/.test(t) ||
-      (t.length >= 3 && !/[aeiouAEIOU]/.test(t) && /[a-zA-Z]/.test(t) && !/^[A-Z0-9.-]+$/.test(t))
-  );
-  if (weirdTokens.length > 0) return true;
+  // Reject strings made mostly of 1-2 letter fragments like "sw P Po i"
+  const meaningfulWords = tokens.filter((t) => t.replace(/[^a-zA-Z]/g, "").length >= 3);
+  if (meaningfulWords.length === 0) return true;
+  const singleCharTokens = tokens.filter((t) => t.length === 1 && !/^[a-zA-Z0-9]$/.test(t));
+  if (singleCharTokens.length >= 2) return true;
   return false;
 }
 
@@ -1066,14 +1068,12 @@ function isCleanMaterialName(str) {
   const s = String(str || "").trim();
   if (!s || isLikelyOcrNoise(s)) return false;
   const lettersOnly = (s.match(/[a-zA-Z]/g) || []).length;
-  if (lettersOnly < 4) return false;
+  if (lettersOnly < 5) return false;
   const words = s.split(/\s+/).filter((w) => /[a-zA-Z]{2,}/.test(w));
   if (words.length === 0) return false;
-  const badWords = words.filter((w) => {
-    const alpha = w.replace(/[^a-zA-Z]/g, "");
-    return alpha.length >= 3 && !/[aeiouAEIOU]/.test(alpha);
-  });
-  return badWords.length === 0;
+  // At least half of the alphabetic words should contain a vowel (real English/Indonesian words)
+  const vowelWords = words.filter((w) => /[aeiouAEIOU]/.test(w));
+  return vowelWords.length >= Math.ceil(words.length * 0.5);
 }
 
 function parseMaterialCardText(rawText) {
@@ -1088,7 +1088,8 @@ function parseMaterialCardText(rawText) {
   let spec = "";
   let qtyFromCard = "";
 
-  const codeMatch = cleanText.match(/(?:Kode\s*Material|Kode|物料编码|编码)[:：\s]*([A-Z0-9.\s-]{6,45})/i);
+  // 1. Kode Material (e.g. YCL. 6. 36100430570200B01 or YCL.6.36100430570200B01)
+  const codeMatch = cleanText.match(/(?:Kode\s*Material|Kode|物料编码|编码)[.:：\s]*([A-Z0-9.\s-]{6,45})/i);
   if (codeMatch && codeMatch[1]) {
     const firstLineCode = codeMatch[1].split("\n")[0];
     code = firstLineCode.replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
@@ -1100,6 +1101,7 @@ function parseMaterialCardText(rawText) {
     }
   }
 
+  // 2. Nama Material (bisa Bahasa Indonesia maupun Bahasa Inggris, 1-2 baris, buang dalam kurung & Mandarin)
   const stopFieldRegex = /^(?:Pmsk|Pemasok|Supplier|Spec|Spesifikasi|Satuan|Warna|Color|Isi\s*Kemasan|Batch|Tgl|Tanggal|Kode\s*Material|Kartu\s*Informasi|Hiron|供应商|规格|单位|颜色|包装数量|批次|失效日期)\b/i;
 
   for (let i = 0; i < lines.length; i++) {
@@ -1108,14 +1110,15 @@ function parseMaterialCardText(rawText) {
       const parts = line.split(/[:：]/);
       let collected = [];
       const inlinePart = parts.length > 1 ? parts.slice(1).join(":") : "";
-      if (cleanMaterialTextNoParens(inlinePart)) {
-        collected.push(inlinePart);
-      }
+      if (inlinePart.trim()) collected.push(inlinePart.trim());
+
       for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
         if (stopFieldRegex.test(lines[j])) break;
         collected.push(lines[j]);
       }
-      const cleaned = cleanMaterialTextNoParens(collected.join(" "));
+
+      const combinedRaw = collected.join(" ");
+      const cleaned = cleanMaterialTextNoParens(combinedRaw);
       if (isCleanMaterialName(cleaned)) {
         name = cleaned;
         break;
@@ -1123,19 +1126,22 @@ function parseMaterialCardText(rawText) {
     }
   }
 
+  // Fallback jika label "Nama Material" terpotong OCR: cari baris nama produk utuh (2+ kata huruf)
   if (!name) {
     for (const line of lines) {
       if (stopFieldRegex.test(line)) continue;
-      if (/^(?:nama\s*mat|kode|mo|qty|jumlah|model|ukuran)/i.test(line)) continue;
+      if (/^(?:nama\s*mat|kode|mo|qty|jumlah|model|ukuran|kartu|hiron)/i.test(line)) continue;
       if (/YCL\.?\s*\d+/i.test(line)) continue;
       const cleaned = cleanMaterialTextNoParens(line);
-      if (isCleanMaterialName(cleaned) && cleaned.length <= 70) {
+      const wordCount = cleaned.split(/\s+/).filter((w) => /[a-zA-Z]{3,}/.test(w)).length;
+      if (wordCount >= 2 && isCleanMaterialName(cleaned) && cleaned.length <= 80) {
         name = cleaned;
         break;
       }
     }
   }
 
+  // 3. Spesifikasi Material (Spec. 规格: SD-200A atau format lain)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/(?:\bSpec\b|Spesifikasi|规格)/i.test(line)) {
@@ -1146,7 +1152,7 @@ function parseMaterialCardText(rawText) {
         candidate = lines[i + 1];
       }
       const cleaned = cleanMaterialTextNoParens(candidate);
-      if (cleaned && !isLikelyOcrNoise(cleaned) && /[a-zA-Z0-9]/.test(cleaned)) {
+      if (cleaned && /[a-zA-Z0-9]{2,}/.test(cleaned)) {
         spec = cleaned;
         break;
       }
@@ -1160,7 +1166,7 @@ function parseMaterialCardText(rawText) {
     }
   }
 
-  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|Qty|Jumlah|包装数量)[:：\s]*(\d+)/i);
+  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|Qty|Jumlah|包装数量)[.:：\s]*(\d+)/i);
   if (qtyMatch && qtyMatch[1]) {
     qtyFromCard = qtyMatch[1];
   }
@@ -1168,7 +1174,7 @@ function parseMaterialCardText(rawText) {
   return { code, name, spec, qtyFromCard, rawText: cleanText };
 }
 
-function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1150) {
+function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1400, enhanceContrast = true) {
   const rawW = img.width || 1;
   const rawH = img.height || 1;
   const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
@@ -1187,19 +1193,40 @@ function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1150) {
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate(rad);
   ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (enhanceContrast) {
+    try {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      const contrast = 1.35;
+      const intercept = 128 * (1 - contrast);
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const v = Math.min(255, Math.max(0, gray * contrast + intercept));
+        d[i] = d[i + 1] = d[i + 2] = v;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch (_) {}
+  }
+
   return canvas;
 }
 
 function scoreParsedCard(parsed, rawText) {
   let score = 0;
-  if (parsed.code) score += 4;
-  if (parsed.name) score += 5;
-  if (parsed.spec) score += 3;
-  if (/Kartu\s*Informasi|Kode\s*Material|Nama\s*Material|Hiron/i.test(rawText || "")) score += 4;
+  if (parsed.code) score += 5;
+  if (parsed.name) {
+    score += 7;
+    const words = parsed.name.split(/\s+/).filter((w) => w.length >= 3);
+    score += Math.min(4, words.length);
+  }
+  if (parsed.spec) score += 4;
+  if (/Kartu\s*Informasi|Kode\s*Material|Nama\s*Material|Hiron/i.test(rawText || "")) score += 6;
   return score;
 }
 
-async function runOcrWithTimeout(canvas, timeoutMs = 8000, onProgress = null) {
+async function runOcrWithTimeout(canvas, timeoutMs = 9000, onProgress = null) {
   if (!window.Tesseract) return "";
   const ocrPromise = window.Tesseract
     .recognize(canvas, "eng", {
@@ -1232,17 +1259,21 @@ async function handleMaterialCardImage(file) {
       im.src = objectUrl;
     });
 
-    const baseCanvas = buildRotatedCanvas(img, 0, 1150);
+    const rawCanvas = buildRotatedCanvas(img, 0, 1400, false);
 
+    // 1. Instant QR scan (~5ms)
     let qrText = "";
     if (window.jsQR) {
-      const ctx = baseCanvas.getContext("2d");
-      const imgData = ctx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
+      const ctx = rawCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, rawCanvas.width, rawCanvas.height);
       const qr = window.jsQR(imgData.data, imgData.width, imgData.height);
       if (qr && qr.data) qrText = qr.data;
     }
 
-    const anglesToTry = [0, 180, 90, 270];
+    // 2. If portrait photo (height > width) like vertical label on box, test 90° & 270° first, then 0° & 180°
+    const isPortrait = img.height > img.width;
+    const anglesToTry = isPortrait ? [90, 270, 0, 180] : [0, 180, 90, 270];
+
     let bestParsed = parseMaterialCardText(qrText);
     let bestScore = scoreParsedCard(bestParsed, qrText);
 
@@ -1250,15 +1281,12 @@ async function handleMaterialCardImage(file) {
       for (let idx = 0; idx < anglesToTry.length; idx++) {
         const angle = anglesToTry[idx];
         if (statusEl) {
-          statusEl.textContent =
-            angle === 0
-              ? "Membaca kartu material..."
-              : `Mencoba orientasi ${angle}°...`;
+          statusEl.textContent = `Membaca kartu material (orientasi ${angle}°)...`;
         }
-        const targetCanvas = angle === 0 ? baseCanvas : buildRotatedCanvas(img, angle, 1150);
-        const ocrText = await runOcrWithTimeout(targetCanvas, 8000, (pct) => {
-          if (statusEl && angle === 0) {
-            statusEl.textContent = `Membaca teks... ${pct}%`;
+        const targetCanvas = buildRotatedCanvas(img, angle, 1400, true);
+        const ocrText = await runOcrWithTimeout(targetCanvas, 9000, (pct) => {
+          if (statusEl && idx === 0) {
+            statusEl.textContent = `Membaca teks (${angle}°)... ${pct}%`;
           }
         });
         const combined = [ocrText, qrText].filter(Boolean).join("\n");
@@ -1268,7 +1296,8 @@ async function handleMaterialCardImage(file) {
           bestScore = sc;
           bestParsed = candidate;
         }
-        if (bestParsed.code && bestParsed.name && bestScore >= 11) {
+        // Only stop early when BOTH valid Code AND clean multi-word Name AND label header are confirmed
+        if (bestParsed.code && bestParsed.name && bestScore >= 16) {
           break;
         }
       }
