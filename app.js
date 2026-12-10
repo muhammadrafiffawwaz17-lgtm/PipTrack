@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.4";
+const APP_VERSION = "2.7.5";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1067,35 +1067,8 @@ function checkBackgroundReleaseOnce() {
   localStorage.setItem(RELEASE_NOTES_ID, "1");
 }
 
-function cleanMaterialTextNoParens(text) {
-  let s = String(text || "").replace(/\s+/g, " ").trim();
-  // Remove complete parenthesized segments across newlines/spaces
-  s = s.replace(/\([^)]*\)/g, " ").replace(/（[^）]*）/g, " ");
-  // Remove any unclosed opening parenthesis to end of string
-  s = s.replace(/[\(（][^\)）]*$/g, " ");
-  // Remove any stray closing parenthesis from start
-  s = s.replace(/^[^\(（]*[\)）]/g, " ");
-  // Remove all CJK / Mandarin characters and CJK punctuation
-  s = s.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g, " ");
-  // Remove stray symbols/punctuation like %%, @, #, $, *, ~, ^, =, <, >, «, », |
-  s = s.replace(/[()（）\[\]{}<>«»|~^=—–_%@#$*\\/]+/g, " ");
-
-  // Fix common OCR typos in material names
-  s = s
-    .replace(/\bBxtruder\b/gi, "Extruder")
-    .replace(/\bExtruaer\b/gi, "Extruder")
-    .replace(/\bPaner\b/gi, "Panel")
-    .replace(/\bPame[li]\b/gi, "Panel")
-    .replace(/\bFR[a-z0-9]{1,3}\b/gi, "Frame")
-    .replace(/\b(?:mis|wth|wit)\s*,\s*(?=Blue\b|Black\b|White\b|Red\b|Grey\b|Gray\b)/gi, "With ")
-    .replace(/^BER\s+(?=Rear\s+Extruder)/i, "");
-
-  return s.replace(/\s{2,}/g, " ").trim();
-}
-
 function normalizeMaterialCode(rawCode) {
   let c = String(rawCode || "").replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
-  // In Hiron material codes ending in ...200B01, OCR sometimes reads B01 as 801
   c = c.replace(/(200)801$/, "$1B01");
   return c;
 }
@@ -1108,130 +1081,22 @@ function isValidMaterialCode(code) {
   return digitCount >= 6;
 }
 
-function isLikelyOcrNoise(str) {
-  const s = String(str || "").trim();
-  if (!s || s.length < 4) return true;
-  if (/^(.)\1{2,}$/i.test(s)) return true;
-  if (/[=<>«»|~^%@#$*]/.test(s)) return true;
-  const tokens = s.split(/\s+/);
-  const meaningfulWords = tokens.filter((t) => t.replace(/[^a-zA-Z]/g, "").length >= 4);
-  if (meaningfulWords.length === 0) return true;
-  const shortTokens = tokens.filter((t) => t.length <= 2);
-  if (shortTokens.length >= Math.ceil(tokens.length * 0.5) && tokens.length >= 3) return true;
-  return false;
-}
-
-function isCleanMaterialName(str) {
-  const s = String(str || "").trim();
-  if (!s || isLikelyOcrNoise(s)) return false;
-  const lettersOnly = (s.match(/[a-zA-Z]/g) || []).length;
-  if (lettersOnly < 6) return false;
-  const words = s.split(/\s+/).filter((w) => /[a-zA-Z]{2,}/.test(w));
-  if (words.length === 0) return false;
-  const vowelWords = words.filter((w) => /[aeiouAEIOU]/.test(w));
-  return vowelWords.length >= Math.ceil(words.length * 0.6);
-}
-
-function parseMaterialCardText(rawText) {
+function extractMaterialCodeOnly(rawText) {
   const cleanText = String(rawText || "").replace(/\r/g, "");
-  const lines = cleanText
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  let code = "";
-  let name = "";
-  let spec = "";
-  let qtyFromCard = "";
-
   const yclMatch = cleanText.match(/YCL\.?\s*\d+\.?\s*[0-9A-Z]{8,25}/i);
   if (yclMatch) {
     const candidateCode = normalizeMaterialCode(yclMatch[0]);
-    if (isValidMaterialCode(candidateCode)) {
-      code = candidateCode;
-    }
+    if (isValidMaterialCode(candidateCode)) return candidateCode;
   }
-  if (!code) {
-    const codeLineMatch = cleanText.match(/(?:Kode\s*Material|物料编码)[.:：\s]*([A-Z0-9.\s-]{8,40})/i);
-    if (codeLineMatch && codeLineMatch[1]) {
-      const candidateCode = normalizeMaterialCode(codeLineMatch[1].split("\n")[0]);
-      if (isValidMaterialCode(candidateCode)) {
-        code = candidateCode;
-      }
-    }
+  const codeLineMatch = cleanText.match(/(?:Kode\s*Material|物料编码)[.:：\s]*([A-Z0-9.\s-]{8,40})/i);
+  if (codeLineMatch && codeLineMatch[1]) {
+    const candidateCode = normalizeMaterialCode(codeLineMatch[1].split("\n")[0]);
+    if (isValidMaterialCode(candidateCode)) return candidateCode;
   }
-
-  const stopFieldRegex = /^(?:Pmsk|Pemasok|Supplier|Spec|Spesifikasi|Satuan|Warna|Color|Isi\s*Kemasan|Batch|Tgl|Tanggal|Kode\s*Material|Kartu\s*Informasi|Hiron|供应商|规格|单位|颜色|包装数量|批次|失效日期)\b/i;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/(?:nama\s*mat|nama\s*barang|material\s*name|物料名称)/i.test(line)) {
-      const parts = line.split(/[:：]/);
-      let collected = [];
-      const inlinePart = parts.length > 1 ? parts.slice(1).join(":") : "";
-      if (inlinePart.trim()) collected.push(inlinePart.trim());
-
-      for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
-        if (stopFieldRegex.test(lines[j])) break;
-        collected.push(lines[j]);
-      }
-
-      const combinedRaw = collected.join(" ");
-      const cleaned = cleanMaterialTextNoParens(combinedRaw);
-      if (isCleanMaterialName(cleaned)) {
-        name = cleaned;
-        break;
-      }
-    }
-  }
-
-  if (!name) {
-    for (const line of lines) {
-      if (stopFieldRegex.test(line)) continue;
-      if (/^(?:nama\s*mat|kode|mo|qty|jumlah|model|ukuran|kartu|hiron)/i.test(line)) continue;
-      if (/YCL\.?\s*\d+/i.test(line)) continue;
-      const cleaned = cleanMaterialTextNoParens(line);
-      const longWords = cleaned.split(/\s+/).filter((w) => /[a-zA-Z]{4,}/.test(w)).length;
-      if (longWords >= 2 && isCleanMaterialName(cleaned) && cleaned.length <= 85) {
-        name = cleaned;
-        break;
-      }
-    }
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/(?:\bSpec\b|Spesifikasi|规格)/i.test(line)) {
-      const parts = line.split(/[:：]/);
-      let candidate = parts.length > 1 ? parts.slice(1).join(":") : "";
-      candidate = candidate.split(/\b(?:Warna|Satuan|Batch|Tgl|Isi|Pmsk)\b/i)[0];
-      if (!cleanMaterialTextNoParens(candidate) && lines[i + 1] && !stopFieldRegex.test(lines[i + 1])) {
-        candidate = lines[i + 1];
-      }
-      const cleaned = cleanMaterialTextNoParens(candidate);
-      if (cleaned && /^[A-Z0-9][A-Z0-9\s.-]{2,35}$/i.test(cleaned) && !isLikelyOcrNoise(cleaned)) {
-        spec = cleaned;
-        break;
-      }
-    }
-  }
-
-  if (!spec) {
-    const dimMatch = cleanText.match(/\b(?:SD-?[0-9]{2,4}[A-Z0-9-]*|\d+\s*[xX*]\s*\d+(?:\s*[xX*]\s*\d+)?|\d+(?:\.\d+)?\s*mm)\b/i);
-    if (dimMatch && dimMatch[0]) {
-      spec = dimMatch[0].trim();
-    }
-  }
-
-  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|Qty|Jumlah|包装数量)[.:：\s]*(\d+)/i);
-  if (qtyMatch && qtyMatch[1]) {
-    qtyFromCard = qtyMatch[1];
-  }
-
-  return { code, name, spec, qtyFromCard, rawText: cleanText };
+  return "";
 }
 
-function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1600, mode = "adaptive") {
+function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1600, mode = "gray") {
   const rawW = img.width || 1;
   const rawH = img.height || 1;
   const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
@@ -1289,19 +1154,6 @@ function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1600, mode = "adaptive"
   return canvas;
 }
 
-function scoreParsedCard(parsed, rawText) {
-  let score = 0;
-  if (parsed.code) score += 8;
-  if (parsed.name) {
-    score += 8;
-    const words = parsed.name.split(/\s+/).filter((w) => w.length >= 4);
-    score += Math.min(5, words.length);
-  }
-  if (parsed.spec) score += 4;
-  if (/Kartu\s*Informasi|Kode\s*Material|Nama\s*Material|Hiron/i.test(rawText || "")) score += 6;
-  return score;
-}
-
 async function runOcrWithTimeout(canvas, timeoutMs = 9500, onProgress = null) {
   if (!window.Tesseract) return "";
   const ocrPromise = window.Tesseract
@@ -1323,7 +1175,7 @@ async function handleMaterialCardImage(file) {
   const statusEl = document.getElementById("card-reader-status");
   if (statusEl) {
     statusEl.classList.remove("hidden");
-    statusEl.textContent = "Memproses kartu material...";
+    statusEl.textContent = "Membaca kode material dari foto...";
   }
 
   try {
@@ -1345,76 +1197,70 @@ async function handleMaterialCardImage(file) {
       if (qr && qr.data) qrText = qr.data;
     }
 
+    let foundCode = extractMaterialCodeOnly(qrText);
     const isPortrait = img.height > img.width;
     const anglesToTry = isPortrait ? [90, 270, 0, 180] : [0, 180, 90, 270];
 
-    let bestParsed = parseMaterialCardText(qrText);
-    let bestScore = scoreParsedCard(bestParsed, qrText);
-
-    if (window.Tesseract) {
+    if (!foundCode && window.Tesseract) {
       for (let idx = 0; idx < anglesToTry.length; idx++) {
         const angle = anglesToTry[idx];
         if (statusEl) {
-          statusEl.textContent = `Membaca kartu material (orientasi ${angle}°)...`;
+          statusEl.textContent = `Mencari kode material (orientasi ${angle}°)...`;
         }
 
         const grayCanvas = buildRotatedCanvas(img, angle, 1600, "gray");
         const ocrGray = await runOcrWithTimeout(grayCanvas, 9500, (pct) => {
           if (statusEl && idx === 0) {
-            statusEl.textContent = `Membaca teks (${angle}°)... ${pct}%`;
+            statusEl.textContent = `Mencari kode material (${angle}°)... ${pct}%`;
           }
         });
-        const combinedGray = [ocrGray, qrText].filter(Boolean).join("\n");
-        const candGray = parseMaterialCardText(combinedGray);
-        const scGray = scoreParsedCard(candGray, combinedGray);
-        if (scGray > bestScore) {
-          bestScore = scGray;
-          bestParsed = candGray;
-        }
+        foundCode = extractMaterialCodeOnly([ocrGray, qrText].filter(Boolean).join("\n"));
+        if (foundCode) break;
 
-        if (!bestParsed.code || !bestParsed.name) {
-          const binCanvas = buildRotatedCanvas(img, angle, 1600, "binary");
-          const ocrBin = await runOcrWithTimeout(binCanvas, 9500);
-          const combinedBin = [ocrBin, ocrGray, qrText].filter(Boolean).join("\n");
-          const candBin = parseMaterialCardText(combinedBin);
-          const scBin = scoreParsedCard(candBin, combinedBin);
-          if (scBin > bestScore) {
-            bestScore = scBin;
-            bestParsed = candBin;
-          }
-        }
-
-        if (bestParsed.code && bestParsed.name && bestScore >= 20) {
-          break;
-        }
+        const binCanvas = buildRotatedCanvas(img, angle, 1600, "binary");
+        const ocrBin = await runOcrWithTimeout(binCanvas, 9500);
+        foundCode = extractMaterialCodeOnly([ocrBin, ocrGray, qrText].filter(Boolean).join("\n"));
+        if (foundCode) break;
       }
     }
 
     URL.revokeObjectURL(objectUrl);
 
-    document.getElementById("bom-mat-code").value = bestParsed.code || "";
-    document.getElementById("bom-mat-name").value = bestParsed.name || "";
-    document.getElementById("bom-mat-spec").value = bestParsed.spec || "";
-    if (bestParsed.qtyFromCard) {
-      const stockInp = document.getElementById("bom-initial-stock");
-      if (stockInp && Number(stockInp.value || 0) === 0) stockInp.value = bestParsed.qtyFromCard;
+    if (foundCode) {
+      document.getElementById("bom-mat-code").value = foundCode;
     }
 
     if (statusEl) {
-      const foundParts = [];
-      if (bestParsed.code) foundParts.push(`Kode: ${bestParsed.code}`);
-      if (bestParsed.name) foundParts.push(`Nama: ${bestParsed.name}`);
-      if (bestParsed.spec) foundParts.push(`Spec: ${bestParsed.spec}`);
-      statusEl.textContent = foundParts.length
-        ? `Selesai (${foundParts.join(" | ")}). Silakan cek atau lengkapi bila ada yang kosong.`
-        : "Foto kurang fokus / buram—silakan foto ulang lebih dekat & tegak lurus atau isi manual.";
+      statusEl.textContent = foundCode
+        ? `Selesai — Kode Material: ${foundCode}. Silakan isi Nama Material & Spec.`
+        : "Kode material belum terbaca—silakan foto ulang lebih dekat pada kode atau ketik manual.";
     }
   } catch (err) {
-    console.warn("Fast card reader error:", err);
+    console.warn("Code reader error:", err);
     if (statusEl) {
-      statusEl.textContent = "Pembacaan terlewati—silakan isi manual di kolom bawah.";
+      statusEl.textContent = "Pembacaan terlewati—silakan isi kode material secara manual.";
     }
   }
+}
+
+
+let actionToastTimer = null;
+function showActionToast(message, tone = "success") {
+  const toast = document.getElementById("action-success-toast");
+  const textEl = document.getElementById("action-success-toast-text");
+  if (!toast || !textEl) return;
+
+  textEl.textContent = message;
+  toast.className =
+    tone === "info"
+      ? "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-cyan-400/50 text-cyan-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all"
+      : "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-emerald-400/50 text-emerald-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+  toast.classList.remove("hidden");
+
+  if (actionToastTimer) clearTimeout(actionToastTimer);
+  actionToastTimer = setTimeout(() => {
+    toast.classList.add("hidden");
+  }, 3200);
 }
 
 function escapeHtml(str) {
@@ -1781,6 +1627,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("new-model-stock").value = "0";
     renderAll();
     switchTab("materials");
+    showActionToast(`Berhasil menambahkan model "${name}"`);
   });
 
   document.getElementById("bom-material-form").addEventListener("submit", async (e) => {
@@ -1823,6 +1670,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("bom-usage-custom").classList.add("hidden");
     document.getElementById("bom-initial-stock").value = "0";
     renderAll();
+    showActionToast(`Berhasil menambahkan material [${code}] ${name}`);
   });
 
   document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
@@ -1870,6 +1718,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("mo-note").value = "";
     document.getElementById("report-date").value = date;
     renderAll();
+    showActionToast(`Berhasil menambahkan MO ${moNumber} (+${qty} pcs × ${targets.length} material)`);
   });
 
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
@@ -1943,6 +1792,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("log-damaged").value = "0";
     document.getElementById("report-date").value = date;
     renderAll();
+    showActionToast(`Berhasil menambahkan MO ${moNumber} (+${qty} pcs × ${targets.length} material)`);
   });
 
   document.getElementById("report-date").addEventListener("change", renderReport);
