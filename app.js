@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.1";
+const APP_VERSION = "2.7.2";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -129,8 +129,9 @@ async function checkForAppUpdate(manualClick = false) {
     const res = await fetch("./manifest.json?ts=" + Date.now(), { cache: "no-store" });
     if (res.ok) {
       const remoteManifest = await res.json();
-      if (remoteManifest.version && remoteManifest.version !== APP_VERSION) {
-        showUpdateAvailableBanner("v" + remoteManifest.version);
+      const remoteVer = String(remoteManifest.version || "").trim();
+      if (remoteVer && remoteVer !== APP_VERSION) {
+        showUpdateAvailableBanner("v" + remoteVer);
         return;
       }
     }
@@ -153,35 +154,66 @@ async function applyUpdateAndExitNotice() {
   const exitModal = document.getElementById("updating-exit-modal");
   if (exitModal) exitModal.classList.remove("hidden");
 
+  // Clear release-seen flag for the incoming version so changelog shows once after real update
+  try {
+    localStorage.removeItem("piptrack_release_seen_" + APP_VERSION);
+    localStorage.removeItem(VERSION_KEY);
+  } catch (_) {}
+
+  let reloadedByController = false;
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener(
+      "controllerchange",
+      () => {
+        if (reloadedByController) return;
+        reloadedByController = true;
+        const url = new URL(window.location.href);
+        url.searchParams.set("v", APP_VERSION);
+        url.searchParams.set("ts", Date.now());
+        window.location.replace(url.toString());
+      },
+      { once: true }
+    );
+  }
+
   try {
     if ("caches" in window) {
       const keys = await caches.keys();
       await Promise.all(keys.map((k) => caches.delete(k)));
     }
-    if (pendingServiceWorker) {
-      pendingServiceWorker.postMessage({ type: "SKIP_WAITING" });
-    }
     if ("serviceWorker" in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
+      for (const reg of regs) {
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        }
+        await reg.update().catch(() => {});
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        }
+      }
+      if (pendingServiceWorker) {
+        pendingServiceWorker.postMessage({ type: "SKIP_WAITING" });
+      }
     }
   } catch (_) {}
 
-  localStorage.removeItem(VERSION_KEY);
+  // Fetch fresh index.html & app.js with cache-busting so HTTP/CDN cache never serves old version
+  try {
+    const baseDir = window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
+    await fetch(`${baseDir}manifest.json?ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
+    await fetch(`${baseDir}app.js?v=${APP_VERSION}&ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
+    await fetch(`${baseDir}index.html?v=${APP_VERSION}&ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
+  } catch (_) {}
 
   setTimeout(() => {
-    const isStandalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      window.navigator.standalone === true;
-    if (isStandalone) {
-      try {
-        window.close();
-      } catch (_) {}
-    }
+    if (reloadedByController) return;
+    reloadedByController = true;
     const url = new URL(window.location.href);
-    url.searchParams.set("updated", Date.now());
+    url.searchParams.set("v", APP_VERSION);
+    url.searchParams.set("ts", Date.now());
     window.location.replace(url.toString());
-  }, 2200);
+  }, 1100);
 }
 
 function saveActiveSession(email, uid, demoFlag) {
