@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.1";
+const APP_VERSION = "2.6.2";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -426,20 +426,49 @@ function updateFormulaAndBomPreview() {
       const remain = Number(b.stock || 0) - totalUsed;
       const warnClass = remain < 0 ? "text-rose-400 font-bold" : "text-emerald-300 font-semibold";
       const specTag = b.spec ? ` <span class="text-cyan-300/90">[${escapeHtml(b.spec)}]</span>` : "";
-      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0 gap-2">
-        <span><strong class="font-mono text-indigo-300">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)}${specTag} <span class="text-slate-400">(${ratio} pcs)</span></span>
-        <span class="font-mono shrink-0">Stok: ${b.stock} → Terpakai: <strong class="text-amber-300">-${totalUsed}</strong> → Sisa: <span class="${warnClass}">${remain}</span></span>
+      return `<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between py-1.5 border-b border-slate-800/70 last:border-b-0 gap-1 sm:gap-3 min-w-0">
+        <div class="min-w-0 break-words leading-snug">
+          <strong class="font-mono text-indigo-300 break-all">[${escapeHtml(b.code)}]</strong>
+          <span class="text-slate-200">${escapeHtml(b.name)}</span>${specTag}
+          <span class="text-slate-400 whitespace-nowrap">(${ratio} pcs)</span>
+        </div>
+        <div class="font-mono text-[11px] text-slate-300 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:justify-end shrink-0">
+          <span>Stok: ${b.stock}</span>
+          <span>→</span>
+          <span>Terpakai: <strong class="text-amber-300">-${totalUsed}</strong></span>
+          <span>→</span>
+          <span>Sisa: <span class="${warnClass}">${remain}</span></span>
+        </div>
       </div>`;
     })
     .join("");
 }
 
-function syncPrevStockFromSelectedModel() {
+function getAutoPrevStockForModel(model) {
+  if (!model) return 0;
+  // Prefer the latest log's todayStock if available, otherwise model.currentStock
+  const modelLogs = state.logs.filter((l) => l.modelId === model.id && Number(l.cycle || 1) === Number(model.cycle || 1));
+  if (modelLogs.length > 0) {
+    return Number(modelLogs[0].todayStock ?? model.currentStock ?? 0);
+  }
+  return Number(model.currentStock || 0);
+}
+
+function syncPrevStockFromSelectedModel(forceAuto = true) {
   const modelId = document.getElementById("log-model-select").value;
   const model = state.models.find((m) => m.id === modelId);
+  const prevInput = document.getElementById("log-prev-stock");
+  const hintEl = document.getElementById("prev-stock-hint");
   if (model) {
-    document.getElementById("log-prev-stock").value = Number(model.currentStock || 0);
+    const autoVal = getAutoPrevStockForModel(model);
+    if (forceAuto && prevInput) {
+      prevInput.value = autoVal;
+      prevInput.dataset.manualEdited = "0";
+    }
     document.getElementById("cycle-indicator").textContent = `Siklus #${model.cycle || 1}`;
+    if (hintEl) {
+      hintEl.textContent = `Auto stok: ${autoVal} unit (bisa diubah manual kapan saja).`;
+    }
   }
   updateFormulaAndBomPreview();
 }
@@ -947,8 +976,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Tampilan Pas Layar HP & Desktop:</strong> Tata letak dikunci sesuai lebar layar perangkat agar tidak bergeser ke kiri atau kanan.</li>
-      <li><strong>Geser Kanan Buka Menu:</strong> Usap (swipe) layar ke kanan untuk membuka daftar menu garis 3 tanpa harus menekan tombol pojok, dan usap ke kiri untuk menutupnya.</li>
+      <li><strong>Perbaikan Simulasi Pemakaian:</strong> Baris kode material panjang dan perhitungan terpakai/sisa kini terbungkus rapi di dalam kartu tanpa melewati batas kolom.</li>
+      <li><strong>Stok Kemarin Auto & Manual:</strong> Stok Barang Jadi Kemarin otomatis terisi dari data model/log terakhir dan tetap bisa diedit manual (tersedia tombol <em>Isi Otomatis</em>).</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1405,7 +1434,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
 
   // 4. Input Produksi Harian -> Otomatis mengurangi stok setiap material model sesuai rasio (1x atau 2x)
-  ["log-prev-stock", "log-today-stock", "log-shipped", "log-damaged"].forEach((id) => {
+  document.getElementById("log-prev-stock").addEventListener("input", (e) => {
+    e.target.dataset.manualEdited = "1";
+    updateFormulaAndBomPreview();
+  });
+  document.getElementById("auto-prev-stock-btn")?.addEventListener("click", () => {
+    syncPrevStockFromSelectedModel(true);
+  });
+  ["log-today-stock", "log-shipped", "log-damaged"].forEach((id) => {
     document.getElementById(id).addEventListener("input", updateFormulaAndBomPreview);
   });
 
