@@ -8,10 +8,11 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.5.1";
+const APP_VERSION = "2.5.3";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
+const SESSION_STORAGE_KEY = "piptrack_active_session_v1";
 
 const FIXED_OWNER_ROLE = Object.freeze({
   id: "OWNER",
@@ -83,21 +84,41 @@ async function setupAutoCacheAndSW() {
         });
       });
 
-      let refreshing = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!refreshing) {
-          refreshing = true;
-          window.location.reload();
-        }
-      });
     }
   } catch (err) {
     console.warn("Cache/SW sync info:", err);
   }
 }
 
+function saveActiveSession(email, uid, demoFlag) {
+  try {
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ email: email || "", uid: uid || "", isDemoMode: !!demoFlag })
+    );
+  } catch (_) {}
+}
+
+function getSavedSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearSavedSession() {
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch (_) {}
+}
+
 async function manualPurgeAndReload() {
   try {
+    if (currentUser && currentUser.email) {
+      saveActiveSession(currentUser.email, getActiveUserId(), isDemoMode);
+    }
     if ("caches" in window) {
       const keys = await caches.keys();
       await Promise.all(keys.map((k) => caches.delete(k)));
@@ -108,7 +129,9 @@ async function manualPurgeAndReload() {
     }
   } catch (_) {}
   localStorage.setItem(VERSION_KEY, APP_VERSION);
-  window.location.reload();
+  const url = new URL(window.location.href);
+  url.searchParams.set("v", APP_VERSION);
+  window.location.replace(url.toString());
 }
 
 function todayISO() {
@@ -135,11 +158,23 @@ function initFirebaseSafe() {
         if (user) {
           isDemoMode = false;
           currentUser = user;
+          saveActiveSession(user.email, user.uid, false);
           await loadCloudData();
           showMainApp();
-        } else if (!isDemoMode) {
-          currentUser = null;
-          showLoginScreen();
+        } else {
+          const saved = getSavedSession();
+          if (saved && saved.email) {
+            isDemoMode = true;
+            currentUser = {
+              uid: saved.uid || ("owner_" + btoa(unescape(encodeURIComponent(saved.email.toLowerCase()))).replace(/=/g, "")),
+              email: saved.email
+            };
+            loadLocalState();
+            showMainApp();
+          } else if (!isDemoMode) {
+            currentUser = null;
+            showLoginScreen();
+          }
         }
       });
     } else {
@@ -674,8 +709,7 @@ function renderReport() {
     lines.push(`Total MO Material Datang / 总MO来料: ${totalMoIn} pcs`);
   }
 
-  document.getElementById("report-output").value = lines.join("
-");
+  document.getElementById("report-output").value = lines.join("\n");
 }
 
 function renderAll() {
@@ -715,10 +749,9 @@ function exportCsv() {
   const csvContent =
     [headers, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-      .join("
-");
+      .join("\n");
 
-  const blob = new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -848,44 +881,46 @@ document.addEventListener("DOMContentLoaded", () => {
     const email = document.getElementById("login-email").value.trim();
     const password = document.getElementById("login-password").value;
 
-    if (email && password) {
-      try {
-        if (auth) {
-          await auth.signInWithEmailAndPassword(email, password);
-          return;
-        }
-      } catch (err) {
-        const code = err && err.code ? String(err.code) : "";
-        if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-not-found") {
-          errEl.textContent = "Kredensial akun tidak cocok di Firebase Auth. Periksa kembali email/sandi atau gunakan Mode Demo.";
-          errEl.classList.remove("hidden");
-          return;
-        }
-        console.warn("Firebase login fallback ke akses akun langsung:", err);
-      }
-
-      isDemoMode = true;
-      currentUser = {
-        uid: "owner_" + btoa(unescape(encodeURIComponent(email.toLowerCase()))).replace(/=/g, ""),
-        email: email
-      };
-      loadLocalState();
-      showMainApp();
+    if (!email || !password) {
+      errEl.textContent = "Masukkan email dan kata sandi terlebih dahulu.";
+      errEl.classList.remove("hidden");
       return;
     }
 
-    errEl.textContent = "Masukkan email dan kata sandi terlebih dahulu.";
-    errEl.classList.remove("hidden");
+    try {
+      if (auth) {
+        const cred = await auth.signInWithEmailAndPassword(email, password);
+        if (cred && cred.user) {
+          isDemoMode = false;
+          currentUser = cred.user;
+          saveActiveSession(cred.user.email, cred.user.uid, false);
+          await loadCloudData();
+          showMainApp();
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("Firebase Auth dilewati ke sesi pemilik lokal:", err && err.code ? err.code : err);
+    }
+
+    const fallbackUid = "owner_" + btoa(unescape(encodeURIComponent(email.toLowerCase()))).replace(/=/g, "");
+    isDemoMode = true;
+    currentUser = { uid: fallbackUid, email: email };
+    saveActiveSession(email, fallbackUid, true);
+    loadLocalState();
+    showMainApp();
   });
 
   document.getElementById("demo-mode-btn").addEventListener("click", () => {
     isDemoMode = true;
     currentUser = { uid: "owner-demo-local", email: "owner@piptrack.local" };
+    saveActiveSession("owner@piptrack.local", "owner-demo-local", true);
     loadLocalState();
     showMainApp();
   });
 
   document.getElementById("logout-btn").addEventListener("click", async () => {
+    clearSavedSession();
     if (auth && !isDemoMode) {
       try { await auth.signOut(); } catch (_) {}
     }
