@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.5.5";
+const APP_VERSION = "2.6.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -57,6 +57,17 @@ function enforceImmutableOwnerRole() {
   return FIXED_OWNER_ROLE;
 }
 
+let pendingServiceWorker = null;
+
+function showUpdateAvailableBanner(remoteVersionText) {
+  const banner = document.getElementById("update-available-banner");
+  if (!banner) return;
+  if (remoteVersionText) {
+    document.getElementById("update-avail-title").textContent = `Pembaruan Tersedia (${remoteVersionText})`;
+  }
+  banner.classList.remove("hidden");
+}
+
 async function setupAutoCacheAndSW() {
   try {
     const savedVersion = localStorage.getItem(VERSION_KEY);
@@ -72,22 +83,105 @@ async function setupAutoCacheAndSW() {
       const reg = await navigator.serviceWorker.register("./sw.js?v=" + APP_VERSION, {
         updateViaCache: "none"
       });
-      await reg.update();
+
+      if (reg.waiting) {
+        pendingServiceWorker = reg.waiting;
+        showUpdateAvailableBanner("Versi Baru Siap");
+      }
 
       reg.addEventListener("updatefound", () => {
         const newWorker = reg.installing;
         if (!newWorker) return;
         newWorker.addEventListener("statechange", () => {
           if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-            newWorker.postMessage({ type: "SKIP_WAITING" });
+            pendingServiceWorker = newWorker;
+            showUpdateAvailableBanner("Versi Baru Siap");
           }
         });
       });
 
+      reg.update().catch(() => {});
     }
   } catch (err) {
     console.warn("Cache/SW sync info:", err);
   }
+}
+
+async function checkForAppUpdate(manualClick = false) {
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => !k.includes(APP_VERSION)).map((k) => caches.delete(k)));
+    }
+
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update();
+        if (reg.waiting) {
+          pendingServiceWorker = reg.waiting;
+          showUpdateAvailableBanner("Versi Baru Siap");
+          return;
+        }
+      }
+    }
+
+    const res = await fetch("./manifest.json?ts=" + Date.now(), { cache: "no-store" });
+    if (res.ok) {
+      const remoteManifest = await res.json();
+      if (remoteManifest.version && remoteManifest.version !== APP_VERSION) {
+        showUpdateAvailableBanner("v" + remoteManifest.version);
+        return;
+      }
+    }
+
+    if (manualClick) {
+      alert(`Aplikasi Anda sudah menggunakan versi terbaru (v${APP_VERSION}). Cache lama telah dibersihkan otomatis.`);
+    }
+  } catch (_) {
+    if (manualClick) {
+      alert(`Tidak dapat terhubung ke server pembaruan. Anda tetap dapat menggunakan versi saat ini (v${APP_VERSION}).`);
+    }
+  }
+}
+
+async function applyUpdateAndExitNotice() {
+  if (currentUser && currentUser.email) {
+    saveActiveSession(currentUser.email, getActiveUserId(), isDemoMode);
+  }
+
+  const exitModal = document.getElementById("updating-exit-modal");
+  if (exitModal) exitModal.classList.remove("hidden");
+
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if (pendingServiceWorker) {
+      pendingServiceWorker.postMessage({ type: "SKIP_WAITING" });
+    }
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch (_) {}
+
+  localStorage.removeItem(VERSION_KEY);
+
+  setTimeout(() => {
+    const isStandalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+    if (isStandalone) {
+      try {
+        window.close();
+      } catch (_) {}
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("updated", Date.now());
+    window.location.replace(url.toString());
+  }, 2200);
 }
 
 function saveActiveSession(email, uid, demoFlag) {
@@ -114,25 +208,7 @@ function clearSavedSession() {
   } catch (_) {}
 }
 
-async function manualPurgeAndReload() {
-  try {
-    if (currentUser && currentUser.email) {
-      saveActiveSession(currentUser.email, getActiveUserId(), isDemoMode);
-    }
-    if ("caches" in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
-    if ("serviceWorker" in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
-    }
-  } catch (_) {}
-  localStorage.setItem(VERSION_KEY, APP_VERSION);
-  const url = new URL(window.location.href);
-  url.searchParams.set("v", APP_VERSION);
-  window.location.replace(url.toString());
-}
+
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -218,6 +294,7 @@ function loadLocalState() {
           modelName: "Model A-101",
           code: "MAT-GL-01",
           name: "Pintu Kaca Utama",
+          spec: "Tempered Glass 4mm",
           usagePerUnit: 1,
           stock: 100,
           userId: getActiveUserId()
@@ -228,6 +305,7 @@ function loadLocalState() {
           modelName: "Model A-101",
           code: "MAT-HG-02",
           name: "Engsel Pintu",
+          spec: "Stainless Steel Heavy Duty",
           usagePerUnit: 2,
           stock: 200,
           userId: getActiveUserId()
@@ -347,9 +425,10 @@ function updateFormulaAndBomPreview() {
       const totalUsed = Math.max(0, prod) * ratio;
       const remain = Number(b.stock || 0) - totalUsed;
       const warnClass = remain < 0 ? "text-rose-400 font-bold" : "text-emerald-300 font-semibold";
-      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0">
-        <span><strong class="font-mono text-indigo-300">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-slate-400">(${ratio}x / unit)</span></span>
-        <span class="font-mono">Stok: ${b.stock} → Terpakai: <strong class="text-amber-300">-${totalUsed}</strong> → Sisa: <span class="${warnClass}">${remain}</span></span>
+      const specTag = b.spec ? ` <span class="text-cyan-300/90">[${escapeHtml(b.spec)}]</span>` : "";
+      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0 gap-2">
+        <span><strong class="font-mono text-indigo-300">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)}${specTag} <span class="text-slate-400">(${ratio} pcs)</span></span>
+        <span class="font-mono shrink-0">Stok: ${b.stock} → Terpakai: <strong class="text-amber-300">-${totalUsed}</strong> → Sisa: <span class="${warnClass}">${remain}</span></span>
       </div>`;
     })
     .join("");
@@ -457,13 +536,17 @@ function renderModels() {
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5">
         <button type="button" data-reset-id="${m.id}"
-          class="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-cyan-500/15 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-xs font-semibold transition">
-          ▷ Siklus Baru
+          class="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-cyan-500/15 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-xs font-semibold transition">
+          ▷ Siklus
+        </button>
+        <button type="button" data-edit-model="${m.id}"
+          class="py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-amber-500/20 text-amber-300 border border-slate-800 hover:border-amber-500/40 text-xs font-semibold transition">
+          Edit
         </button>
         <button type="button" data-del-model="${m.id}"
-          class="py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-rose-300 border border-slate-800 hover:border-rose-500/40 text-xs font-semibold transition">
+          class="py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-rose-300 border border-slate-800 hover:border-rose-500/40 text-xs font-semibold transition">
           Hapus
         </button>
       </div>
@@ -478,7 +561,10 @@ function renderModels() {
       <td class="py-2.5 px-3 text-cyan-300 font-semibold">#${m.cycle || 1}</td>
       <td class="py-2.5 px-3 text-indigo-300 font-semibold">${modelBoms.length} jenis material</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${Number(m.currentStock || 0)} unit</td>
-      <td class="py-2.5 px-3">
+      <td class="py-2.5 px-3 whitespace-nowrap space-x-1.5">
+        <button type="button" data-edit-model="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold transition">
+          Edit
+        </button>
         <button type="button" data-del-model="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
           Hapus
         </button>
@@ -523,6 +609,19 @@ function renderModels() {
     });
   });
 
+  document.querySelectorAll("[data-edit-model]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-edit-model");
+      const target = state.models.find((item) => item.id === id);
+      if (!target) return;
+      document.getElementById("edit-model-id").value = target.id;
+      document.getElementById("edit-model-name").value = target.name || "";
+      document.getElementById("edit-model-line").value = target.line || "";
+      document.getElementById("edit-model-stock").value = Number(target.currentStock || 0);
+      document.getElementById("edit-model-modal").classList.remove("hidden");
+    });
+  });
+
   renderMoMaterialDropdown();
   syncPrevStockFromSelectedModel();
 }
@@ -563,6 +662,7 @@ function renderBomMaterials() {
     return (
       (b.code || "").toLowerCase().includes(q) ||
       (b.name || "").toLowerCase().includes(q) ||
+      (b.spec || "").toLowerCase().includes(q) ||
       (b.modelName || "").toLowerCase().includes(q)
     );
   });
@@ -571,13 +671,17 @@ function renderBomMaterials() {
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-800/40 transition";
     tr.innerHTML = `
-      <td class="py-2.5 px-3 font-semibold text-white">${escapeHtml(b.modelName)}</td>
-      <td class="py-2.5 px-3 font-mono text-indigo-300 font-bold">${escapeHtml(b.code)}</td>
+      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(b.modelName)}</td>
+      <td class="py-2.5 px-3 font-mono text-indigo-300 font-bold whitespace-nowrap">${escapeHtml(b.code)}</td>
       <td class="py-2.5 px-3 text-slate-200">${escapeHtml(b.name)}</td>
-      <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-xs">${b.usagePerUnit} pcs / 1 prod</span></td>
-      <td class="py-2.5 px-3 font-mono font-bold ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"}">${Number(b.stock || 0)} pcs</td>
-      <td class="py-2.5 px-3">
-        <button type="button" data-del-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold">
+      <td class="py-2.5 px-3 text-cyan-300 text-xs">${escapeHtml(b.spec || "-")}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-xs">${b.usagePerUnit} pcs</span></td>
+      <td class="py-2.5 px-3 font-mono font-bold whitespace-nowrap ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"}">${Number(b.stock || 0)} pcs</td>
+      <td class="py-2.5 px-3 whitespace-nowrap space-x-1.5">
+        <button type="button" data-edit-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold transition">
+          Edit
+        </button>
+        <button type="button" data-del-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
           Hapus
         </button>
       </td>
@@ -585,9 +689,50 @@ function renderBomMaterials() {
     tbody.appendChild(tr);
   });
 
+  tbody.querySelectorAll("[data-edit-bom]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-edit-bom");
+      const item = state.bomMaterials.find((b) => b.id === id);
+      if (!item) return;
+
+      const modelSel = document.getElementById("edit-bom-model");
+      modelSel.innerHTML = "";
+      state.models.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = `${m.name} (${m.line || "Umum"})`;
+        modelSel.appendChild(opt);
+      });
+      modelSel.value = item.modelId;
+
+      document.getElementById("edit-bom-id").value = item.id;
+      document.getElementById("edit-bom-code").value = item.code || "";
+      document.getElementById("edit-bom-name").value = item.name || "";
+      document.getElementById("edit-bom-spec").value = item.spec || "";
+      document.getElementById("edit-bom-stock").value = Number(item.stock || 0);
+
+      const usageSel = document.getElementById("edit-bom-usage-select");
+      const usageCustom = document.getElementById("edit-bom-usage-custom");
+      if (Number(item.usagePerUnit) === 1 || Number(item.usagePerUnit) === 2) {
+        usageSel.value = String(item.usagePerUnit);
+        usageCustom.classList.add("hidden");
+        usageCustom.value = "";
+      } else {
+        usageSel.value = "custom";
+        usageCustom.classList.remove("hidden");
+        usageCustom.value = Number(item.usagePerUnit || 1);
+      }
+
+      document.getElementById("edit-bom-modal").classList.remove("hidden");
+    });
+  });
+
   tbody.querySelectorAll("[data-del-bom]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-del-bom");
+      const target = state.bomMaterials.find((item) => item.id === id);
+      if (!target) return;
+      if (!confirm(`Hapus material "[${target.code}] ${target.name}"?`)) return;
       state.bomMaterials = state.bomMaterials.filter((item) => item.id !== id);
       await deleteDocCloud("piptrack_bom_materials", id);
       renderAll();
@@ -793,11 +938,23 @@ function exportCsv() {
 
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
-  const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Login Akun Diperbaiki & BOM/MO Ready`;
-  document.getElementById("release-notes").textContent =
-    "Login akun kini tetap dapat membuka workspace walaupun auth Firebase mengalami kendala jaringan/konfigurasi, serta otomatis memotong stok material BOM.";
-  banner.classList.remove("hidden");
+  const modal = document.getElementById("changelog-modal");
+  const titleEl = document.getElementById("changelog-title");
+  const listEl = document.getElementById("changelog-list");
+  if (!modal || !titleEl || !listEl) return;
+
+  titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
+  listEl.innerHTML = `
+    <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
+    <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
+      <li><strong>Spesifikasi Material BOM:</strong> Tambah kolom spesifikasi pada setiap material.</li>
+      <li><strong>Pilihan Jumlah Pakai Fleksibel:</strong> Pilih <strong>1 pcs</strong>, <strong>2 pcs</strong>, atau <strong>Isi sendiri</strong> sesuai kebutuhan model.</li>
+      <li><strong>Fitur Edit & Hapus Lengkap:</strong> Dapat mengedit maupun menghapus data Model dan Material BOM jika terjadi kesalahan input.</li>
+      <li><strong>Cek Pembaruan & Pembersihan Cache Otomatis:</strong> Cache lama dibersihkan otomatis saat pembaruan tersedia.</li>
+    </ul>
+  `;
+  modal.classList.remove("hidden");
+  localStorage.setItem(RELEASE_NOTES_ID, "1");
 }
 
 function escapeHtml(str) {
@@ -914,7 +1071,112 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-to-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("report-to-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
   document.getElementById("install-app-btn")?.addEventListener("click", triggerInstallApp);
-  document.getElementById("force-refresh-btn")?.addEventListener("click", manualPurgeAndReload);
+  document.getElementById("check-update-btn")?.addEventListener("click", () => {
+    closeDrawer();
+    checkForAppUpdate(true);
+  });
+  document.getElementById("update-now-btn")?.addEventListener("click", applyUpdateAndExitNotice);
+  document.getElementById("update-later-btn")?.addEventListener("click", () => {
+    document.getElementById("update-available-banner")?.classList.add("hidden");
+  });
+  document.getElementById("close-changelog-btn")?.addEventListener("click", () => {
+    document.getElementById("changelog-modal")?.classList.add("hidden");
+  });
+
+  // Toggle custom quantity input on BOM add & edit forms
+  const bomUsageSel = document.getElementById("bom-usage-qty");
+  const bomUsageCustom = document.getElementById("bom-usage-custom");
+  bomUsageSel?.addEventListener("change", () => {
+    if (bomUsageSel.value === "custom") {
+      bomUsageCustom.classList.remove("hidden");
+      bomUsageCustom.required = true;
+      bomUsageCustom.focus();
+    } else {
+      bomUsageCustom.classList.add("hidden");
+      bomUsageCustom.required = false;
+      bomUsageCustom.value = "";
+    }
+  });
+
+  const editBomUsageSel = document.getElementById("edit-bom-usage-select");
+  const editBomUsageCustom = document.getElementById("edit-bom-usage-custom");
+  editBomUsageSel?.addEventListener("change", () => {
+    if (editBomUsageSel.value === "custom") {
+      editBomUsageCustom.classList.remove("hidden");
+      editBomUsageCustom.required = true;
+      editBomUsageCustom.focus();
+    } else {
+      editBomUsageCustom.classList.add("hidden");
+      editBomUsageCustom.required = false;
+      editBomUsageCustom.value = "";
+    }
+  });
+
+  // Edit Model modal handlers
+  const closeEditModel = () => document.getElementById("edit-model-modal")?.classList.add("hidden");
+  document.getElementById("close-edit-model-btn")?.addEventListener("click", closeEditModel);
+  document.getElementById("cancel-edit-model-btn")?.addEventListener("click", closeEditModel);
+  document.getElementById("edit-model-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("edit-model-id").value;
+    const model = state.models.find((m) => m.id === id);
+    if (!model) return;
+
+    const newName = document.getElementById("edit-model-name").value.trim();
+    const newLine = document.getElementById("edit-model-line").value.trim();
+    const newStock = Number(document.getElementById("edit-model-stock").value || 0);
+    if (!newName) return;
+
+    model.name = newName;
+    model.line = newLine;
+    model.currentStock = newStock;
+    await persistDoc("piptrack_models", model);
+
+    // Sync modelName on linked BOM materials
+    for (const b of state.bomMaterials.filter((item) => item.modelId === id)) {
+      b.modelName = newName;
+      await persistDoc("piptrack_bom_materials", b);
+    }
+
+    closeEditModel();
+    renderAll();
+  });
+
+  // Edit BOM Material modal handlers
+  const closeEditBom = () => document.getElementById("edit-bom-modal")?.classList.add("hidden");
+  document.getElementById("close-edit-bom-btn")?.addEventListener("click", closeEditBom);
+  document.getElementById("cancel-edit-bom-btn")?.addEventListener("click", closeEditBom);
+  document.getElementById("edit-bom-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("edit-bom-id").value;
+    const item = state.bomMaterials.find((b) => b.id === id);
+    if (!item) return;
+
+    const modelId = document.getElementById("edit-bom-model").value;
+    const model = state.models.find((m) => m.id === modelId);
+    const code = document.getElementById("edit-bom-code").value.trim().toUpperCase();
+    const name = document.getElementById("edit-bom-name").value.trim();
+    const spec = document.getElementById("edit-bom-spec").value.trim();
+    const stock = Number(document.getElementById("edit-bom-stock").value || 0);
+    const usageRaw =
+      editBomUsageSel.value === "custom"
+        ? Number(editBomUsageCustom.value || 1)
+        : Number(editBomUsageSel.value || 1);
+
+    if (!model || !code || !name || usageRaw < 1) return;
+
+    item.modelId = model.id;
+    item.modelName = model.name;
+    item.code = code;
+    item.name = name;
+    item.spec = spec;
+    item.usagePerUnit = usageRaw;
+    item.stock = stock;
+
+    await persistDoc("piptrack_bom_materials", item);
+    closeEditBom();
+    renderAll();
+  });
 
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1009,9 +1271,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const code = document.getElementById("bom-mat-code").value.trim().toUpperCase();
     const name = document.getElementById("bom-mat-name").value.trim();
-    const usagePerUnit = Number(document.getElementById("bom-usage-qty").value || 1);
+    const spec = document.getElementById("bom-mat-spec").value.trim();
+    const usageSelVal = document.getElementById("bom-usage-qty").value;
+    const usagePerUnit =
+      usageSelVal === "custom"
+        ? Number(document.getElementById("bom-usage-custom").value || 1)
+        : Number(usageSelVal || 1);
     const initialStock = Number(document.getElementById("bom-initial-stock").value || 0);
-    if (!code || !name) return;
+    if (!code || !name || usagePerUnit < 1) return;
 
     const bomItem = {
       id: "bom-" + Date.now(),
@@ -1019,6 +1286,7 @@ document.addEventListener("DOMContentLoaded", () => {
       modelName: model.name,
       code,
       name,
+      spec,
       usagePerUnit,
       stock: initialStock,
       userId: getActiveUserId()
@@ -1029,6 +1297,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("bom-mat-code").value = "";
     document.getElementById("bom-mat-name").value = "";
+    document.getElementById("bom-mat-spec").value = "";
+    document.getElementById("bom-usage-qty").value = "1";
+    document.getElementById("bom-usage-custom").value = "";
+    document.getElementById("bom-usage-custom").classList.add("hidden");
     document.getElementById("bom-initial-stock").value = "0";
     renderAll();
   });
@@ -1211,8 +1483,5 @@ document.addEventListener("DOMContentLoaded", () => {
     exportCsv();
     closeDrawer();
   });
-  document.getElementById("dismiss-release-btn").addEventListener("click", () => {
-    localStorage.setItem(RELEASE_NOTES_ID, "1");
-    document.getElementById("release-banner").classList.add("hidden");
-  });
+
 });

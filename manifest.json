@@ -1,5 +1,5 @@
 {
-  "name": "PipTrack — Production, BOM & MO Material Workspace",
+  "name": "PipTrack \u2014 Production, BOM & MO Material Workspace",
   "short_name": "PipTrack",
   "description": "Production & Stock Workspace dengan BOM Material (1x / 2x), MO List Material Datang, dan Laporan Harian Bilingual.",
   "start_url": "./index.html",
@@ -20,5 +20,6 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
-  ]
+  ],
+  "version": "2.6.0"
 }
