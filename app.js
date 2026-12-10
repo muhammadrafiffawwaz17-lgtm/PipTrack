@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.3";
+const APP_VERSION = "2.6.4";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1030,11 +1030,165 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>MO Otomatis Semua Material Model:</strong> Saat MO disimpan, seluruh material BOM yang terdaftar sesuai model otomatis masuk dan bertambah stoknya secara serentak tanpa harus memilih satu per satu.</li>
+      <li><strong>Pembaca Kartu Informasi Material:</strong> Ambil foto/gambar kartu material untuk mengisi otomatis Kode Material, Nama Material (tanpa bahasa Mandarin), dan Spec, sambil tetap mendukung input manual.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
   localStorage.setItem(RELEASE_NOTES_ID, "1");
+}
+
+
+function stripChineseChars(text) {
+  return String(text || "")
+    .replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, " ")
+    .replace(/\([^)]*\)/g, (m) => {
+      const cleaned = m.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\/\s-]/g, "");
+      return cleaned ? `(${cleaned})` : "";
+    })
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function parseMaterialCardText(rawText) {
+  const cleanText = String(rawText || "").replace(/\r/g, "");
+  const lines = cleanText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let code = "";
+  let name = "";
+  let spec = "";
+  let qtyFromCard = "";
+
+  // Extract Kode Material (e.g., YCL. 6. 361000430570300B01 or YCL.6.361000430570300B01)
+  const codeMatch = cleanText.match(/(?:Kode\s*Material|物料编码)[:\s]*([A-Z0-9.\s-]{6,40})/i);
+  if (codeMatch && codeMatch[1]) {
+    code = codeMatch[1].replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
+  }
+  if (!code) {
+    const fallbackCode = cleanText.match(/YCL\.?\s*\d+\.?\s*[A-Z0-9]{8,}/i);
+    if (fallbackCode) {
+      code = fallbackCode[0].replace(/\s+/g, "").toUpperCase();
+    }
+  }
+
+  // Extract Nama Material (strip Chinese characters & parenthetical Chinese)
+  const nameMatch = cleanText.match(/(?:Nama\s*Material|物料名称)[:\s]*([^\n]+)/i);
+  if (nameMatch && nameMatch[1]) {
+    name = stripChineseChars(nameMatch[1]);
+  }
+  if (!name) {
+    for (let i = 0; i < lines.length; i++) {
+      if (/nama\s*material|物料名称/i.test(lines[i])) {
+        const afterColon = lines[i].split(/[:：]/)[1] || lines[i + 1] || "";
+        const cleaned = stripChineseChars(afterColon);
+        if (cleaned) {
+          name = cleaned;
+          break;
+        }
+      }
+    }
+  }
+
+  // Extract Spec (e.g., SD-200A)
+  const specMatch = cleanText.match(/(?:Spec\.?|规格)[:\s]*([A-Z0-9._-]+)/i);
+  if (specMatch && specMatch[1]) {
+    spec = stripChineseChars(specMatch[1]).toUpperCase();
+  }
+
+  // Optional: Isi Kemasan / Satuan pcs if present
+  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|包装数量)[:\s]*(\d+)/i);
+  if (qtyMatch && qtyMatch[1]) {
+    qtyFromCard = qtyMatch[1];
+  }
+
+  return { code, name, spec, qtyFromCard, rawText: cleanText };
+}
+
+async function handleMaterialCardImage(file) {
+  if (!file) return;
+  const statusEl = document.getElementById("card-reader-status");
+  if (statusEl) {
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "Membaca kartu material (QR & teks)...";
+  }
+
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    // Try QR scan first if available
+    let qrText = "";
+    if (window.jsQR) {
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = dataUrl;
+      });
+      const canvas = document.createElement("canvas");
+      const maxDim = 1200;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const qr = window.jsQR(imgData.data, imgData.width, imgData.height);
+      if (qr && qr.data) qrText = qr.data;
+    }
+
+    let ocrText = "";
+    if (window.Tesseract) {
+      const result = await window.Tesseract.recognize(dataUrl, "eng", {
+        logger: (m) => {
+          if (statusEl && m.status === "recognizing text" && typeof m.progress === "number") {
+            statusEl.textContent = `Membaca teks kartu material... ${Math.round(m.progress * 100)}%`;
+          }
+        }
+      });
+      ocrText = (result && result.data && result.data.text) || "";
+    }
+
+    const combined = [ocrText, qrText].filter(Boolean).join("\n");
+    const parsed = parseMaterialCardText(combined);
+
+    if (parsed.code) {
+      document.getElementById("bom-mat-code").value = parsed.code;
+    }
+    if (parsed.name) {
+      document.getElementById("bom-mat-name").value = parsed.name;
+    }
+    if (parsed.spec) {
+      document.getElementById("bom-mat-spec").value = parsed.spec;
+    }
+    if (parsed.qtyFromCard) {
+      const stockInp = document.getElementById("bom-initial-stock");
+      if (stockInp && Number(stockInp.value || 0) === 0) {
+        stockInp.value = parsed.qtyFromCard;
+      }
+    }
+
+    if (statusEl) {
+      const foundParts = [];
+      if (parsed.code) foundParts.push(`Kode: ${parsed.code}`);
+      if (parsed.name) foundParts.push(`Nama: ${parsed.name}`);
+      if (parsed.spec) foundParts.push(`Spec: ${parsed.spec}`);
+      statusEl.textContent = foundParts.length
+        ? `Terbaca otomatis (${foundParts.join(" | ")}). Silakan periksa & klik "+ Tambah Material ke Model".`
+        : "Teks kartu kurang jelas—silakan cek ulang foto atau isi manual di kolom di bawah.";
+    }
+  } catch (err) {
+    console.warn("Card reader error:", err);
+    if (statusEl) {
+      statusEl.textContent = "Gagal membaca kartu secara otomatis. Anda tetap bisa mengisi manual di kolom di bawah.";
+    }
+  }
 }
 
 function escapeHtml(str) {
@@ -1218,6 +1372,17 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("close-changelog-btn")?.addEventListener("click", () => {
     document.getElementById("changelog-modal")?.classList.add("hidden");
+  });
+
+  document.getElementById("card-reader-file")?.addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handleMaterialCardImage(f);
+    e.target.value = "";
+  });
+  document.getElementById("card-reader-gallery")?.addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handleMaterialCardImage(f);
+    e.target.value = "";
   });
 
   // Toggle custom quantity input on BOM add & edit forms

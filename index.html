@@ -22,9 +22,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PipTrack" />
   <title>PipTrack — Production, BOM & MO Material Workspace</title>
-  <link rel="manifest" href="./manifest.json?v=2.6.3" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=2.6.3" />
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=2.6.3" />
+  <link rel="manifest" href="./manifest.json?v=2.6.4" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=2.6.4" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=2.6.4" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -44,6 +44,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 </head>
 <body class="bg-[#060a12] text-slate-100 min-h-screen w-full max-w-full overflow-x-hidden antialiased selection:bg-cyan-500/30">
   <div class="fixed inset-0 pointer-events-none overflow-hidden -z-10">
@@ -198,7 +200,7 @@
       <div class="w-full max-w-md bg-slate-900/85 backdrop-blur-xl border border-slate-800/90 rounded-3xl p-7 shadow-2xl space-y-6">
         <div class="flex items-center gap-3.5">
           <div class="w-13 h-13 p-2 rounded-2xl bg-slate-950 border border-cyan-500/30 shadow-lg shadow-cyan-500/15 flex items-center justify-center">
-            <img src="./icon-192.png?v=2.6.3" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
+            <img src="./icon-192.png?v=2.6.4" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
           </div>
           <div>
             <span class="text-[10px] font-bold tracking-[0.18em] text-cyan-400 uppercase">Production, BOM & MO</span>
@@ -253,10 +255,10 @@
         <div class="space-y-6">
           <div class="flex items-center justify-between gap-2 px-1">
             <div class="flex items-center gap-3">
-              <img src="./icon-192.png?v=2.6.3" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
+              <img src="./icon-192.png?v=2.6.4" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
               <div>
                 <span class="font-extrabold text-base tracking-tight text-white block leading-tight">PipTrack</span>
-                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace v2.6.3</span>
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace v2.6.4</span>
               </div>
             </div>
             <button id="close-drawer-btn" type="button" aria-label="Tutup Menu" class="lg:hidden p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
@@ -331,7 +333,7 @@
                 </svg>
               </button>
 
-              <img src="./icon-192.png?v=2.6.3" alt="Logo PipTrack" class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
+              <img src="./icon-192.png?v=2.6.4" alt="Logo PipTrack" class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
 
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -359,7 +361,7 @@
           </div>
           <div class="sm:hidden max-w-6xl mx-auto px-3 pb-2 flex items-center justify-between gap-2 border-t border-slate-800/50 pt-1.5">
             <span id="mobile-active-tab-title" class="text-[11px] font-semibold text-cyan-300 truncate">Dashboard & Produksi</span>
-            <span class="text-[10px] text-slate-500 font-mono shrink-0">v2.6.3</span>
+            <span class="text-[10px] text-slate-500 font-mono shrink-0">v2.6.4</span>
           </div>
         </header>
 
@@ -523,6 +525,31 @@
                   <span>Master Material & Kebutuhan per Model (BOM)</span>
                 </h2>
                 <p class="text-xs text-slate-400 mt-1">Satu model dapat memiliki beberapa jenis material. Tentukan <strong>Nama Material</strong>, <strong>Kode Material</strong>, <strong>Spesifikasi Material</strong>, <strong>Model</strong>, serta jumlah pemakaian (1 pcs, 2 pcs, atau isi sendiri).</p>
+              </div>
+
+              <!-- Fitur Pembaca Kartu Informasi Material (Foto / Kamera) -->
+              <div class="p-4 rounded-2xl bg-slate-950/90 border border-cyan-500/35 space-y-3 max-w-5xl">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <p class="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
+                      <span>📷 Pembaca Kartu Informasi Material (Cepat)</span>
+                    </p>
+                    <p class="text-[11px] text-slate-400 mt-0.5">
+                      Ambil foto atau pilih gambar kartu material—otomatis mengisi <strong>Kode Material</strong>, <strong>Nama Material</strong> (tanpa bahasa Mandarin), dan <strong>Spec</strong>.
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <label class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/40 text-xs font-bold cursor-pointer transition">
+                      📸 Kamera / Foto
+                      <input id="card-reader-file" type="file" accept="image/*" capture="environment" class="hidden" />
+                    </label>
+                    <label class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold cursor-pointer transition">
+                      🖼️ Pilih File
+                      <input id="card-reader-gallery" type="file" accept="image/*" class="hidden" />
+                    </label>
+                  </div>
+                </div>
+                <div id="card-reader-status" class="hidden text-xs text-cyan-300 font-mono bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2"></div>
               </div>
 
               <form id="bom-material-form" class="space-y-4 max-w-5xl">
@@ -855,6 +882,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=2.6.3"></script>
+  <script src="app.js?v=2.6.4"></script>
 </body>
 </html>
