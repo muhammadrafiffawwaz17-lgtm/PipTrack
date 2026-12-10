@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.5.3";
+const APP_VERSION = "2.5.4";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -809,8 +809,10 @@ function switchTab(tabName) {
   if (target) target.classList.remove("hidden");
 
   const titleBadge = document.getElementById("active-tab-title");
-  if (titleBadge && TAB_LABELS[tabName]) {
-    titleBadge.textContent = TAB_LABELS[tabName];
+  const mobileTitleBadge = document.getElementById("mobile-active-tab-title");
+  if (TAB_LABELS[tabName]) {
+    if (titleBadge) titleBadge.textContent = TAB_LABELS[tabName];
+    if (mobileTitleBadge) mobileTitleBadge.textContent = TAB_LABELS[tabName];
   }
 
   closeDrawer();
@@ -839,6 +841,15 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
+  const savedBootSession = getSavedSession();
+  if (savedBootSession && savedBootSession.email) {
+    isDemoMode = !!savedBootSession.isDemoMode;
+    currentUser = {
+      uid: savedBootSession.uid || ("owner_" + btoa(unescape(encodeURIComponent(savedBootSession.email.toLowerCase()))).replace(/=/g, "")),
+      email: savedBootSession.email
+    };
+    showMainApp();
+  }
   initFirebaseSafe();
 
   const openBtn = document.getElementById("open-drawer-btn");
