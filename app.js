@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.6";
+const APP_VERSION = "2.7.7";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -381,24 +381,29 @@ async function loadCloudData() {
   }
 }
 
+function syncDocToCloudBackground(collectionName, item) {
+  if (!db || !currentUser || isDemoMode) return;
+  db.collection(collectionName)
+    .doc(item.id)
+    .set(item, { merge: true })
+    .catch((err) => {
+      console.warn(`Gagal simpan ke ${collectionName}:`, err);
+    });
+}
+
 async function persistDoc(collectionName, item) {
   item.userId = getActiveUserId();
   saveLocalState();
-  if (db && currentUser && !isDemoMode) {
-    try {
-      await db.collection(collectionName).doc(item.id).set(item, { merge: true });
-    } catch (err) {
-      console.warn(`Gagal simpan ke ${collectionName}:`, err);
-    }
-  }
+  syncDocToCloudBackground(collectionName, item);
 }
 
 async function deleteDocCloud(collectionName, docId) {
   saveLocalState();
   if (db && currentUser && !isDemoMode) {
-    try {
-      await db.collection(collectionName).doc(docId).delete();
-    } catch (_) {}
+    db.collection(collectionName)
+      .doc(docId)
+      .delete()
+      .catch(() => {});
   }
 }
 
@@ -700,6 +705,12 @@ function getMoTargetMaterials() {
   return single ? [single] : modelItems;
 }
 
+function getMoAddedQtyForMaterial(moQty, usagePerUnit) {
+  const baseQty = Math.max(0, Number(moQty || 0));
+  const ratio = Math.max(1, Number(usagePerUnit || 1));
+  return baseQty * ratio;
+}
+
 function renderMoTargetPreview() {
   const preview = document.getElementById("mo-target-materials-preview");
   if (!preview) return;
@@ -713,15 +724,18 @@ function renderMoTargetPreview() {
 
   const headerText =
     targets.length > 1
-      ? `<p class="font-bold text-sky-300">Otomatis masuk ke seluruh ${targets.length} material terdaftar sesuai model (${qty > 0 ? `+${qty} pcs / material` : "isi jumlah datang"}):</p>`
-      : `<p class="font-bold text-sky-300">Material terpilih (${qty > 0 ? `+${qty} pcs` : "isi jumlah datang"}):</p>`;
+      ? `<p class="font-bold text-sky-300">Otomatis masuk ke seluruh ${targets.length} material terdaftar sesuai rasio pakai (1x / 2x):</p>`
+      : `<p class="font-bold text-sky-300">Material terpilih (otomatis dikali rasio pakai 1x / 2x):</p>`;
 
   const listHtml = targets
     .map((b) => {
-      const nextStock = Number(b.stock || 0) + (qty > 0 ? qty : 0);
+      const ratio = Math.max(1, Number(b.usagePerUnit || 1));
+      const addedQty = getMoAddedQtyForMaterial(qty > 0 ? qty : 0, ratio);
+      const nextStock = Number(b.stock || 0) + addedQty;
+      const calcLabel = qty > 0 ? `${qty} × ${ratio} = +${addedQty} pcs` : `pakai ${ratio} pcs/unit`;
       return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0 gap-2 text-[11px]">
-        <span class="min-w-0 break-words"><strong class="font-mono text-indigo-300 break-all">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-slate-400">(${escapeHtml(b.modelName)})</span></span>
-        <span class="font-mono shrink-0 text-emerald-300">Stok: ${Number(b.stock || 0)} → <strong>${nextStock} pcs</strong></span>
+        <span class="min-w-0 break-words"><strong class="font-mono text-indigo-300 break-all">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-amber-300 font-semibold">(${ratio}x)</span> <span class="text-slate-400">· ${escapeHtml(b.modelName)}</span></span>
+        <span class="font-mono shrink-0 text-emerald-300">${calcLabel} · Stok: ${Number(b.stock || 0)} → <strong>${nextStock} pcs</strong></span>
       </div>`;
     })
     .join("");
@@ -952,6 +966,11 @@ function renderMoList() {
 
   const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
   rows.forEach((m) => {
+    const ratio = Math.max(1, Number(m.usagePerUnit || 1));
+    const addedQty = Number(m.qty || 0);
+    const moInputQty = m.moInputQty !== undefined && m.moInputQty !== null ? Number(m.moInputQty) : addedQty;
+    const ratioNote = ratio > 1 ? ` <span class="text-[10px] text-amber-300 font-mono">(${moInputQty}×${ratio})</span>` : "";
+
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-800/40 transition";
     tr.innerHTML = `
@@ -960,10 +979,41 @@ function renderMoList() {
       <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(m.modelName)}</td>
       <td class="py-2.5 px-3 font-mono text-indigo-300 whitespace-nowrap">${escapeHtml(m.materialCode)}</td>
       <td class="py-2.5 px-3 text-slate-200">${escapeHtml(m.materialName)}</td>
-      <td class="py-2.5 px-3 font-mono font-bold text-emerald-400 tabular-nums">+${Number(m.qty || 0)} pcs</td>
+      <td class="py-2.5 px-3 font-mono font-bold text-emerald-400 tabular-nums whitespace-nowrap">+${addedQty} pcs${ratioNote}</td>
       <td class="py-2.5 px-3 text-slate-400 text-xs">${escapeHtml(m.note || "-")}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">
+        <button type="button" data-del-mo="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
+          Hapus
+        </button>
+      </td>
     `;
     tbody.appendChild(tr);
+  });
+
+  tbody.querySelectorAll("[data-del-mo]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-mo");
+      const target = state.moList.find((item) => item.id === id);
+      if (!target) return;
+      const addedQty = Number(target.qty || 0);
+      const ok = confirm(
+        `Hapus MO "${target.moNumber}" untuk [${target.materialCode}] ${target.materialName} (+${addedQty} pcs)? Stok material akan dikurangi kembali ${addedQty} pcs.`
+      );
+      if (!ok) return;
+
+      const linkedBom = state.bomMaterials.find(
+        (b) => (target.bomId && b.id === target.bomId) || (b.modelId === target.modelId && b.code === target.materialCode)
+      );
+      if (linkedBom) {
+        linkedBom.stock = Math.max(0, Number(linkedBom.stock || 0) - addedQty);
+        await persistDoc("piptrack_bom_materials", linkedBom);
+      }
+
+      state.moList = state.moList.filter((item) => item.id !== id);
+      await deleteDocCloud("piptrack_mo_list", id);
+      renderAll();
+      showActionToast(`MO ${target.moNumber} dihapus & stok dikembalikan -${addedQty} pcs`, "info");
+    });
   });
 }
 
@@ -1825,45 +1875,72 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-material-select")?.addEventListener("change", renderMoTargetPreview);
   document.getElementById("mo-qty")?.addEventListener("input", renderMoTargetPreview);
 
+  let isSubmittingMo = false;
   document.getElementById("mo-in-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (isSubmittingMo) return;
+
+    const submitBtn = e.submitter || document.querySelector("#mo-in-form button[type='submit']");
     const date = document.getElementById("mo-date").value || todayISO();
     const moNumber = document.getElementById("mo-number").value.trim().toUpperCase();
-    const qty = Number(document.getElementById("mo-qty").value || 0);
+    const moInputQty = Number(document.getElementById("mo-qty").value || 0);
     const note = document.getElementById("mo-note").value.trim();
 
     const targets = getMoTargetMaterials();
-    if (!targets.length || !moNumber || qty <= 0) return;
+    if (!targets.length || !moNumber || moInputQty <= 0) return;
 
-    const baseTs = Date.now();
-    for (let i = 0; i < targets.length; i++) {
-      const bomItem = targets[i];
-      bomItem.stock = Number(bomItem.stock || 0) + qty;
-      await persistDoc("piptrack_bom_materials", bomItem);
-
-      const moEntry = {
-        id: `mo-${baseTs}-${i}`,
-        date,
-        moNumber,
-        modelId: bomItem.modelId,
-        modelName: bomItem.modelName,
-        bomId: bomItem.id,
-        materialCode: bomItem.code,
-        materialName: bomItem.name,
-        qty,
-        note,
-        userId: getActiveUserId()
-      };
-
-      state.moList.unshift(moEntry);
-      await persistDoc("piptrack_mo_list", moEntry);
+    isSubmittingMo = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.classList.add("opacity-60", "cursor-not-allowed");
     }
 
-    document.getElementById("mo-qty").value = "";
-    document.getElementById("mo-note").value = "";
-    document.getElementById("report-date").value = date;
-    renderAll();
-    showActionToast(`Berhasil menambahkan MO ${moNumber} (+${qty} pcs × ${targets.length} material)`);
+    try {
+      const baseTs = Date.now();
+      let totalAddedAll = 0;
+
+      for (let i = 0; i < targets.length; i++) {
+        const bomItem = targets[i];
+        const ratio = Math.max(1, Number(bomItem.usagePerUnit || 1));
+        const addedQty = getMoAddedQtyForMaterial(moInputQty, ratio);
+        totalAddedAll += addedQty;
+
+        bomItem.stock = Number(bomItem.stock || 0) + addedQty;
+        await persistDoc("piptrack_bom_materials", bomItem);
+
+        const moEntry = {
+          id: `mo-${baseTs}-${i}`,
+          date,
+          moNumber,
+          modelId: bomItem.modelId,
+          modelName: bomItem.modelName,
+          bomId: bomItem.id,
+          materialCode: bomItem.code,
+          materialName: bomItem.name,
+          moInputQty,
+          usagePerUnit: ratio,
+          qty: addedQty,
+          note,
+          userId: getActiveUserId()
+        };
+
+        state.moList.unshift(moEntry);
+        await persistDoc("piptrack_mo_list", moEntry);
+      }
+
+      document.getElementById("mo-qty").value = "";
+      document.getElementById("mo-note").value = "";
+      document.getElementById("report-date").value = date;
+      renderAll();
+      renderMoTargetPreview();
+      showActionToast(`MO ${moNumber} tersimpan (+${totalAddedAll} pcs masuk ke stok material)`);
+    } finally {
+      isSubmittingMo = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove("opacity-60", "cursor-not-allowed");
+      }
+    }
   });
 
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
@@ -1937,7 +2014,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("log-damaged").value = "0";
     document.getElementById("report-date").value = date;
     renderAll();
-    showActionToast(`Berhasil menambahkan MO ${moNumber} (+${qty} pcs × ${targets.length} material)`);
+    showActionToast(`Log produksi ${model.name} (+${production} unit) tersimpan & stok BOM terpotong`);
   });
 
   document.getElementById("report-date").addEventListener("change", renderReport);
