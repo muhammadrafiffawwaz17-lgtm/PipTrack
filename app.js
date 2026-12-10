@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.6.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -947,10 +947,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Spesifikasi Material BOM:</strong> Tambah kolom spesifikasi pada setiap material.</li>
-      <li><strong>Pilihan Jumlah Pakai Fleksibel:</strong> Pilih <strong>1 pcs</strong>, <strong>2 pcs</strong>, atau <strong>Isi sendiri</strong> sesuai kebutuhan model.</li>
-      <li><strong>Fitur Edit & Hapus Lengkap:</strong> Dapat mengedit maupun menghapus data Model dan Material BOM jika terjadi kesalahan input.</li>
-      <li><strong>Cek Pembaruan & Pembersihan Cache Otomatis:</strong> Cache lama dibersihkan otomatis saat pembaruan tersedia.</li>
+      <li><strong>Tampilan Pas Layar HP & Desktop:</strong> Tata letak dikunci sesuai lebar layar perangkat agar tidak bergeser ke kiri atau kanan.</li>
+      <li><strong>Geser Kanan Buka Menu:</strong> Usap (swipe) layar ke kanan untuk membuka daftar menu garis 3 tanpa harus menekan tombol pojok, dan usap ke kiri untuk menutupnya.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -963,6 +961,11 @@ function escapeHtml(str) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function isDrawerOpen() {
+  const drawer = document.getElementById("left-drawer");
+  return drawer ? drawer.classList.contains("translate-x-0") : false;
 }
 
 function openDrawer() {
@@ -981,6 +984,57 @@ function closeDrawer() {
   drawer.classList.remove("translate-x-0");
   drawer.classList.add("-translate-x-full");
   backdrop.classList.add("hidden");
+}
+
+function setupSwipeNavigation() {
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let ignoreSwipe = false;
+
+  document.addEventListener("touchstart", (e) => {
+    if (!e.touches || e.touches.length !== 1) return;
+    if (window.innerWidth >= 1024) return; // lg breakpoint already shows sidebar
+
+    const mainScreen = document.getElementById("main-screen");
+    if (!mainScreen || mainScreen.classList.contains("hidden")) {
+      ignoreSwipe = true;
+      return;
+    }
+
+    // Ignore swipe if any modal is currently open or touch started inside horizontal-scroll table / input
+    const openModal = document.querySelector("#changelog-modal:not(.hidden), #updating-exit-modal:not(.hidden), #edit-model-modal:not(.hidden), #edit-bom-modal:not(.hidden)");
+    if (openModal) {
+      ignoreSwipe = true;
+      return;
+    }
+
+    const target = e.target;
+    if (target && target.closest(".overflow-x-auto, input, textarea, select")) {
+      ignoreSwipe = true;
+      return;
+    }
+
+    ignoreSwipe = false;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+
+  document.addEventListener("touchend", (e) => {
+    if (ignoreSwipe || !e.changedTouches || e.changedTouches.length !== 1) return;
+    if (window.innerWidth >= 1024) return;
+
+    const deltaX = e.changedTouches[0].clientX - touchStartX;
+    const deltaY = e.changedTouches[0].clientY - touchStartY;
+
+    // Require clear horizontal swipe (greater than 65px and at least 1.5x vertical movement)
+    if (Math.abs(deltaX) > 65 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+      if (deltaX > 0 && !isDrawerOpen()) {
+        openDrawer();
+      } else if (deltaX < 0 && isDrawerOpen()) {
+        closeDrawer();
+      }
+    }
+  }, { passive: true });
 }
 
 function switchTab(tabName) {
@@ -1039,6 +1093,7 @@ document.addEventListener("DOMContentLoaded", () => {
     showMainApp();
   }
   initFirebaseSafe();
+  setupSwipeNavigation();
 
   const openBtn = document.getElementById("open-drawer-btn");
   const closeBtn = document.getElementById("close-drawer-btn");
