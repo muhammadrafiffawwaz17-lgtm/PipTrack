@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.4";
+const APP_VERSION = "2.6.5";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1030,7 +1030,7 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Pembaca Kartu Informasi Material:</strong> Ambil foto/gambar kartu material untuk mengisi otomatis Kode Material, Nama Material (tanpa bahasa Mandarin), dan Spec, sambil tetap mendukung input manual.</li>
+      <li><strong>Pembaca Kartu Material Lebih Cepat:</strong> Kompresi gambar otomatis (760px), worker OCR tersimpan di memori, dan batas waktu maksimal 12 detik agar tidak pernah berlarut-larut.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1106,72 +1106,100 @@ function parseMaterialCardText(rawText) {
   return { code, name, spec, qtyFromCard, rawText: cleanText };
 }
 
+let cachedOcrWorker = null;
+
+async function getFastOcrWorker(onProgress) {
+  if (!window.Tesseract) return null;
+  if (cachedOcrWorker) return cachedOcrWorker;
+  const worker = await window.Tesseract.createWorker("eng", 1, {
+    logger: (m) => {
+      if (onProgress && m && m.status === "recognizing text" && typeof m.progress === "number") {
+        onProgress(Math.round(m.progress * 100));
+      }
+    }
+  });
+  await worker.setParameters({
+    tessedit_pageseg_mode: window.Tesseract.PSM ? window.Tesseract.PSM.SPARSE_TEXT : "11"
+  });
+  cachedOcrWorker = worker;
+  return worker;
+}
+
+function buildCompactCardCanvas(img, maxSide = 760) {
+  const w = img.width || 1;
+  const h = img.height || 1;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  // Subtle contrast boost for crisp label text
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const boosted = gray > 145 ? Math.min(255, (gray - 128) * 1.35 + 128) : Math.max(0, (gray - 128) * 1.25 + 128);
+    d[i] = boosted;
+    d[i + 1] = boosted;
+    d[i + 2] = boosted;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
 async function handleMaterialCardImage(file) {
   if (!file) return;
   const statusEl = document.getElementById("card-reader-status");
   if (statusEl) {
     statusEl.classList.remove("hidden");
-    statusEl.textContent = "Membaca kartu material (QR & teks)...";
+    statusEl.textContent = "Memproses cepat kartu material...";
   }
 
   try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
+    const objectUrl = URL.createObjectURL(file);
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = objectUrl;
     });
 
-    // Try QR scan first if available
+    const compactCanvas = buildCompactCardCanvas(img, 760);
+    URL.revokeObjectURL(objectUrl);
+
+    // 1. Instant QR scan (~5ms)
     let qrText = "";
     if (window.jsQR) {
-      const img = await new Promise((resolve, reject) => {
-        const im = new Image();
-        im.onload = () => resolve(im);
-        im.onerror = reject;
-        im.src = dataUrl;
-      });
-      const canvas = document.createElement("canvas");
-      const maxDim = 1200;
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const ctx = compactCanvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, compactCanvas.width, compactCanvas.height);
       const qr = window.jsQR(imgData.data, imgData.width, imgData.height);
       if (qr && qr.data) qrText = qr.data;
     }
 
+    // 2. Fast OCR with 12s timeout guard so it never hangs >1 minute
     let ocrText = "";
     if (window.Tesseract) {
-      const result = await window.Tesseract.recognize(dataUrl, "eng", {
-        logger: (m) => {
-          if (statusEl && m.status === "recognizing text" && typeof m.progress === "number") {
-            statusEl.textContent = `Membaca teks kartu material... ${Math.round(m.progress * 100)}%`;
-          }
-        }
+      const worker = await getFastOcrWorker((pct) => {
+        if (statusEl) statusEl.textContent = `Membaca teks cepat... ${pct}%`;
       });
-      ocrText = (result && result.data && result.data.text) || "";
+      if (worker) {
+        const ocrPromise = worker.recognize(compactCanvas).then((r) => (r && r.data && r.data.text) || "");
+        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(""), 12000));
+        ocrText = await Promise.race([ocrPromise, timeoutPromise]);
+      }
     }
 
     const combined = [ocrText, qrText].filter(Boolean).join("\n");
     const parsed = parseMaterialCardText(combined);
 
-    if (parsed.code) {
-      document.getElementById("bom-mat-code").value = parsed.code;
-    }
-    if (parsed.name) {
-      document.getElementById("bom-mat-name").value = parsed.name;
-    }
-    if (parsed.spec) {
-      document.getElementById("bom-mat-spec").value = parsed.spec;
-    }
+    if (parsed.code) document.getElementById("bom-mat-code").value = parsed.code;
+    if (parsed.name) document.getElementById("bom-mat-name").value = parsed.name;
+    if (parsed.spec) document.getElementById("bom-mat-spec").value = parsed.spec;
     if (parsed.qtyFromCard) {
       const stockInp = document.getElementById("bom-initial-stock");
-      if (stockInp && Number(stockInp.value || 0) === 0) {
-        stockInp.value = parsed.qtyFromCard;
-      }
+      if (stockInp && Number(stockInp.value || 0) === 0) stockInp.value = parsed.qtyFromCard;
     }
 
     if (statusEl) {
@@ -1180,13 +1208,13 @@ async function handleMaterialCardImage(file) {
       if (parsed.name) foundParts.push(`Nama: ${parsed.name}`);
       if (parsed.spec) foundParts.push(`Spec: ${parsed.spec}`);
       statusEl.textContent = foundParts.length
-        ? `Terbaca otomatis (${foundParts.join(" | ")}). Silakan periksa & klik "+ Tambah Material ke Model".`
-        : "Teks kartu kurang jelas—silakan cek ulang foto atau isi manual di kolom di bawah.";
+        ? `Selesai cepat (${foundParts.join(" | ")}). Periksa lalu klik "+ Tambah Material ke Model".`
+        : "Teks kurang jelas—silakan cek foto atau isi manual di kolom bawah.";
     }
   } catch (err) {
-    console.warn("Card reader error:", err);
+    console.warn("Fast card reader error:", err);
     if (statusEl) {
-      statusEl.textContent = "Gagal membaca kartu secara otomatis. Anda tetap bisa mengisi manual di kolom di bawah.";
+      statusEl.textContent = "Pembacaan cepat terlewati—silakan isi manual di kolom bawah.";
     }
   }
 }
