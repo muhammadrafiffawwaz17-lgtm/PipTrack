@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.5";
+const APP_VERSION = "2.7.6";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -764,44 +764,8 @@ function renderMoMaterialDropdown() {
   renderMoTargetPreview();
 }
 
-function renderBomMaterials() {
-  const tbody = document.getElementById("bom-materials-tbody");
-  const q = (document.getElementById("bom-search").value || "").toLowerCase().trim();
-  tbody.innerHTML = "";
-
-  const filtered = state.bomMaterials.filter((b) => {
-    if (!q) return true;
-    return (
-      (b.code || "").toLowerCase().includes(q) ||
-      (b.name || "").toLowerCase().includes(q) ||
-      (b.spec || "").toLowerCase().includes(q) ||
-      (b.modelName || "").toLowerCase().includes(q)
-    );
-  });
-
-  filtered.forEach((b) => {
-    const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40 transition";
-    tr.innerHTML = `
-      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(b.modelName)}</td>
-      <td class="py-2.5 px-3 font-mono text-indigo-300 font-bold whitespace-nowrap">${escapeHtml(b.code)}</td>
-      <td class="py-2.5 px-3 text-slate-200">${escapeHtml(b.name)}</td>
-      <td class="py-2.5 px-3 text-cyan-300 text-xs">${escapeHtml(b.spec || "-")}</td>
-      <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-xs">${b.usagePerUnit} pcs</span></td>
-      <td class="py-2.5 px-3 font-mono font-bold whitespace-nowrap ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"}">${Number(b.stock || 0)} pcs</td>
-      <td class="py-2.5 px-3 whitespace-nowrap space-x-1.5">
-        <button type="button" data-edit-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold transition">
-          Edit
-        </button>
-        <button type="button" data-del-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
-          Hapus
-        </button>
-      </td>
-    `;
-    tbody.appendChild(tr);
-  });
-
-  tbody.querySelectorAll("[data-edit-bom]").forEach((btn) => {
+function bindBomActionHandlers(container) {
+  container.querySelectorAll("[data-edit-bom]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-edit-bom");
       const item = state.bomMaterials.find((b) => b.id === id);
@@ -839,7 +803,7 @@ function renderBomMaterials() {
     });
   });
 
-  tbody.querySelectorAll("[data-del-bom]").forEach((btn) => {
+  container.querySelectorAll("[data-del-bom]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-del-bom");
       const target = state.bomMaterials.find((item) => item.id === id);
@@ -850,6 +814,135 @@ function renderBomMaterials() {
       renderAll();
     });
   });
+}
+
+function renderBomMaterials() {
+  const container = document.getElementById("bom-grouped-list");
+  if (!container) return;
+  const q = (document.getElementById("bom-search").value || "").toLowerCase().trim();
+  const modelFilterVal = document.getElementById("bom-view-model-filter")?.value || "ALL";
+  container.innerHTML = "";
+
+  // Sync model filter dropdown
+  const filterSel = document.getElementById("bom-view-model-filter");
+  if (filterSel) {
+    const prevVal = filterSel.value || "ALL";
+    filterSel.innerHTML = `<option value="ALL">Semua Model (${state.models.length})</option>`;
+    state.models.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.name;
+      filterSel.appendChild(opt);
+    });
+    if (prevVal === "ALL" || state.models.some((m) => m.id === prevVal)) {
+      filterSel.value = prevVal;
+    }
+  }
+
+  const activeFilterId = filterSel ? filterSel.value : modelFilterVal;
+
+  const filtered = state.bomMaterials.filter((b) => {
+    if (activeFilterId !== "ALL" && b.modelId !== activeFilterId) return false;
+    if (!q) return true;
+    return (
+      (b.code || "").toLowerCase().includes(q) ||
+      (b.name || "").toLowerCase().includes(q) ||
+      (b.spec || "").toLowerCase().includes(q) ||
+      (b.modelName || "").toLowerCase().includes(q)
+    );
+  });
+
+  // Group materials by modelId / modelName in registered model order
+  const groups = [];
+  const seenGroupKeys = new Set();
+
+  state.models.forEach((m) => {
+    if (activeFilterId !== "ALL" && m.id !== activeFilterId) return;
+    const items = filtered.filter((b) => b.modelId === m.id);
+    if (items.length > 0 || (!q && activeFilterId === m.id)) {
+      groups.push({
+        key: m.id,
+        modelName: m.name,
+        line: m.line || "Umum",
+        items
+      });
+      seenGroupKeys.add(m.id);
+    }
+  });
+
+  // Any orphan materials whose modelId isn't in state.models
+  filtered.forEach((b) => {
+    const key = b.modelId || b.modelName || "Lainnya";
+    if (!seenGroupKeys.has(key)) {
+      const items = filtered.filter((x) => (x.modelId || x.modelName || "Lainnya") === key);
+      groups.push({
+        key,
+        modelName: b.modelName || "Model Lainnya",
+        line: "",
+        items
+      });
+      seenGroupKeys.add(key);
+    }
+  });
+
+  if (!groups.length) {
+    container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
+      Tidak ada material terdaftar yang cocok dengan pencarian/filter saat ini.
+    </div>`;
+    return;
+  }
+
+  groups.forEach((grp) => {
+    const card = document.createElement("div");
+    card.className = "rounded-2xl bg-slate-950/90 border border-slate-800/90 overflow-hidden shadow-md";
+
+    const rowsHtml = grp.items.length
+      ? grp.items
+          .map(
+            (b, idx) => `
+          <div class="p-3.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-slate-800/80 first:border-t-0 hover:bg-slate-900/60 transition">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-[11px] font-bold text-slate-500 font-mono">#${idx + 1}</span>
+                <span class="font-mono text-xs font-extrabold text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-2 py-0.5 rounded-md break-all">${escapeHtml(b.code)}</span>
+                <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-[11px]">${b.usagePerUnit} pcs/unit</span>
+                <span class="font-mono font-bold text-xs ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"}">Stok: ${Number(b.stock || 0)} pcs</span>
+              </div>
+              <p class="text-sm font-semibold text-white leading-snug break-words">${escapeHtml(b.name)}</p>
+              ${b.spec ? `<p class="text-xs text-cyan-300/90 break-words">Spec: ${escapeHtml(b.spec)}</p>` : ""}
+            </div>
+            <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <button type="button" data-edit-bom="${b.id}" class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold transition">
+                Edit
+              </button>
+              <button type="button" data-del-bom="${b.id}" class="text-xs px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
+                Hapus
+              </button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<div class="p-4 text-xs text-slate-500 italic">Belum ada material BOM untuk model ini.</div>`;
+
+    card.innerHTML = `
+      <div class="px-4 py-3 bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/40 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0"></span>
+          <h4 class="text-sm sm:text-base font-extrabold text-white tracking-tight">Model ${escapeHtml(grp.modelName)}</h4>
+          ${grp.line ? `<span class="text-[11px] text-slate-400">· ${escapeHtml(grp.line)}</span>` : ""}
+        </div>
+        <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+          ${grp.items.length} Material
+        </span>
+      </div>
+      <div class="divide-y divide-slate-800/70">
+        ${rowsHtml}
+      </div>
+    `;
+    container.appendChild(card);
+  });
+
+  bindBomActionHandlers(container);
 }
 
 function renderMoList() {
@@ -1247,20 +1340,36 @@ async function handleMaterialCardImage(file) {
 let actionToastTimer = null;
 function showActionToast(message, tone = "success") {
   const toast = document.getElementById("action-success-toast");
+  const iconEl = document.getElementById("action-success-toast-icon");
   const textEl = document.getElementById("action-success-toast-text");
   if (!toast || !textEl) return;
 
   textEl.textContent = message;
-  toast.className =
-    tone === "info"
-      ? "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-cyan-400/50 text-cyan-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all"
-      : "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-emerald-400/50 text-emerald-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+  if (tone === "warning") {
+    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-amber-400/60 text-amber-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (iconEl) {
+      iconEl.className = "w-5 h-5 rounded-full bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shrink-0";
+      iconEl.textContent = "!";
+    }
+  } else if (tone === "info") {
+    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-cyan-400/50 text-cyan-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (iconEl) {
+      iconEl.className = "w-5 h-5 rounded-full bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0";
+      iconEl.textContent = "i";
+    }
+  } else {
+    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-emerald-400/50 text-emerald-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (iconEl) {
+      iconEl.className = "w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center text-emerald-300 shrink-0";
+      iconEl.textContent = "✓";
+    }
+  }
   toast.classList.remove("hidden");
 
   if (actionToastTimer) clearTimeout(actionToastTimer);
   actionToastTimer = setTimeout(() => {
     toast.classList.add("hidden");
-  }, 3200);
+  }, 3800);
 }
 
 function escapeHtml(str) {
@@ -1533,6 +1642,22 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!model || !code || !name || usageRaw < 1) return;
 
+    const normEditName = name.toLowerCase().replace(/\s+/g, " ");
+    const normEditCode = code.toLowerCase().replace(/\s+/g, "");
+    const dupEdit = state.bomMaterials.find((b) => {
+      if (b.id === item.id || b.modelId !== model.id) return false;
+      const exName = String(b.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const exCode = String(b.code || "").trim().toLowerCase().replace(/\s+/g, "");
+      return exName === normEditName || exCode === normEditCode;
+    });
+    if (dupEdit) {
+      showActionToast(
+        `Material sudah ditambahkan di Model ${model.name} ([${dupEdit.code}] ${dupEdit.name})`,
+        "warning"
+      );
+      return;
+    }
+
     item.modelId = model.id;
     item.modelName = model.name;
     item.code = code;
@@ -1647,6 +1772,24 @@ document.addEventListener("DOMContentLoaded", () => {
     const initialStock = Number(document.getElementById("bom-initial-stock").value || 0);
     if (!code || !name || usagePerUnit < 1) return;
 
+    const normalizedNewName = name.toLowerCase().replace(/\s+/g, " ");
+    const normalizedNewCode = code.toLowerCase().replace(/\s+/g, "");
+
+    const duplicateInModel = state.bomMaterials.find((b) => {
+      if (b.modelId !== model.id) return false;
+      const existingName = String(b.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const existingCode = String(b.code || "").trim().toLowerCase().replace(/\s+/g, "");
+      return existingName === normalizedNewName || existingCode === normalizedNewCode;
+    });
+
+    if (duplicateInModel) {
+      showActionToast(
+        `Material sudah ditambahkan di Model ${model.name} ([${duplicateInModel.code}] ${duplicateInModel.name})`,
+        "warning"
+      );
+      return;
+    }
+
     const bomItem = {
       id: "bom-" + Date.now(),
       modelId: model.id,
@@ -1672,6 +1815,8 @@ document.addEventListener("DOMContentLoaded", () => {
     renderAll();
     showActionToast(`Berhasil menambahkan material [${code}] ${name}`);
   });
+
+  document.getElementById("bom-view-model-filter")?.addEventListener("change", renderBomMaterials);
 
   document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
 
