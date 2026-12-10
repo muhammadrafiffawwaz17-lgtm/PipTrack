@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "3.0.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1157,11 +1157,62 @@ function formatCompactReportTimestamp(dateStr) {
   return `${formattedDate} ${hh}:${mm}:${ss}`;
 }
 
+const REPORT_TITLE_ID_KEY = "piptrack_report_title_id";
+const REPORT_TITLE_ZH_KEY = "piptrack_report_title_zh";
+const MANUAL_BELUM_JADI_KEY = "piptrack_manual_belum_jadi_v1";
+
+function getReportTitles() {
+  const savedId = localStorage.getItem(REPORT_TITLE_ID_KEY);
+  const savedZh = localStorage.getItem(REPORT_TITLE_ZH_KEY);
+  return {
+    titleId: savedId !== null && savedId.trim() !== "" ? savedId.trim() : "LAPORAN PRODUKSI HARIAN",
+    titleZh: savedZh !== null ? savedZh.trim() : "每日生产报告"
+  };
+}
+
+function getManualBelumJadiMap() {
+  try {
+    const raw = localStorage.getItem(MANUAL_BELUM_JADI_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function setManualBelumJadiValue(dateVal, modelKey, val) {
+  const map = getManualBelumJadiMap();
+  const compositeKey = `${dateVal}__${modelKey}`;
+  if (val === "" || val === null || val === undefined || Number.isNaN(Number(val))) {
+    delete map[compositeKey];
+  } else {
+    map[compositeKey] = Math.max(0, Number(val));
+  }
+  localStorage.setItem(MANUAL_BELUM_JADI_KEY, JSON.stringify(map));
+}
+
+function clearManualBelumJadiForDate(dateVal) {
+  const map = getManualBelumJadiMap();
+  Object.keys(map).forEach((k) => {
+    if (k.startsWith(`${dateVal}__`)) delete map[k];
+  });
+  localStorage.setItem(MANUAL_BELUM_JADI_KEY, JSON.stringify(map));
+}
+
 function renderReport() {
   const dateVal = document.getElementById("report-date").value || todayISO();
   const overrideSelect = document.getElementById("override-log-select");
   const dayLogs = state.logs.filter((l) => l.date === dateVal);
-  const dayMos = state.moList.filter((m) => m.date === dateVal);
+
+  // Sync editable report title inputs
+  const titles = getReportTitles();
+  const titleIdInput = document.getElementById("report-custom-title-id");
+  const titleZhInput = document.getElementById("report-custom-title-zh");
+  if (titleIdInput && document.activeElement !== titleIdInput) {
+    titleIdInput.value = titles.titleId;
+  }
+  if (titleZhInput && document.activeElement !== titleZhInput) {
+    titleZhInput.value = titles.titleZh;
+  }
 
   const prevOverrideId = overrideSelect.value;
   overrideSelect.innerHTML = "";
@@ -1225,42 +1276,11 @@ function renderReport() {
     }
   });
 
-  const lines = [
-    "LAPORAN PRODUKSI KABINET",
-    "橱柜生产报告",
-    "------------------------------"
-  ];
+  const manualBelumMap = getManualBelumJadiMap();
 
-  modelOrder.forEach((mInfo) => {
-    const mLogs = dayLogs.filter((l) => (l.modelId || l.modelName) === mInfo.key || l.modelName === mInfo.name);
-    const prodToday = mLogs.reduce((sum, l) => {
-      const v = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
-      return sum + v;
-    }, 0);
-    const produkJadi = mLogs.length ? Number(mLogs[0].todayStock ?? mInfo.stock ?? 0) : Number(mInfo.stock || 0);
-    const produkRusak = mLogs.reduce((sum, l) => sum + Number(l.damaged || 0), 0);
-    const produkDikirim = mLogs.reduce((sum, l) => sum + Number(l.shipped || 0), 0);
-    const targetMo = moTargetByModel.get(mInfo.key) || moTargetByModel.get(mInfo.name) || 0;
-    const totalDone = allProdByModel.get(mInfo.key) || allProdByModel.get(mInfo.name) || 0;
-    const belumJadi = targetMo > 0 ? Math.max(0, targetMo - totalDone) : 0;
-
-    lines.push(`[${mInfo.name}]`);
-    lines.push(`Produksi (今日产量): ${prodToday}`);
-    lines.push(`Produk Jadi (成品数量): ${produkJadi}`);
-    lines.push(`Belum Jadi (未完成的产品): ${belumJadi}`);
-    lines.push(`Produk Rusak (损坏的产品): ${produkRusak}`);
-    lines.push(`Produk Dikirim (产品今天发货): ${produkDikirim}`);
-    lines.push("------------------------------");
-  });
-
-  if (!modelOrder.length) {
-    lines.push("Belum ada data model.");
-    lines.push("------------------------------");
-  }
-
-  const timestampStr = formatCompactReportTimestamp(dateVal);
-  lines.push(timestampStr);
-  document.getElementById("report-output").value = lines.join("\n");
+  const lines = [titles.titleId];
+  if (titles.titleZh) lines.push(titles.titleZh);
+  lines.push("------------------------------");
 
   const reportBlocks = modelOrder.map((mInfo) => {
     const mLogs = dayLogs.filter((l) => (l.modelId || l.modelName) === mInfo.key || l.modelName === mInfo.name);
@@ -1273,19 +1293,78 @@ function renderReport() {
     const produkDikirim = mLogs.reduce((sum, l) => sum + Number(l.shipped || 0), 0);
     const targetMo = moTargetByModel.get(mInfo.key) || moTargetByModel.get(mInfo.name) || 0;
     const totalDone = allProdByModel.get(mInfo.key) || allProdByModel.get(mInfo.name) || 0;
-    const belumJadi = targetMo > 0 ? Math.max(0, targetMo - totalDone) : 0;
+    const autoBelumJadi = targetMo > 0 ? Math.max(0, targetMo - totalDone) : 0;
+
+    const compositeKey = `${dateVal}__${mInfo.key}`;
+    const hasManualBelum = Object.prototype.hasOwnProperty.call(manualBelumMap, compositeKey);
+    const belumJadi = hasManualBelum ? Number(manualBelumMap[compositeKey]) : autoBelumJadi;
+
+    lines.push(`[${mInfo.name}]`);
+    lines.push(`Produksi (今日产量): ${prodToday}`);
+    lines.push(`Produk Jadi (成品数量): ${produkJadi}`);
+    lines.push(`Belum Jadi (未完成的产品): ${belumJadi}`);
+    lines.push(`Produk Rusak (损坏的产品): ${produkRusak}`);
+    lines.push(`Produk Dikirim (产品今天发货): ${produkDikirim}`);
+    lines.push("------------------------------");
 
     return {
+      modelKey: mInfo.key,
       modelName: mInfo.name,
       prodToday,
       produkJadi,
       belumJadi,
+      autoBelumJadi,
+      hasManualBelum,
       produkRusak,
       produkDikirim
     };
   });
 
+  if (!modelOrder.length) {
+    lines.push("Belum ada data model.");
+    lines.push("------------------------------");
+  }
+
+  const timestampStr = formatCompactReportTimestamp(dateVal);
+  lines.push(timestampStr);
+  document.getElementById("report-output").value = lines.join("
+");
+
+  // Render manual input boxes for "Produk Belum Jadi" per model
+  const manualListEl = document.getElementById("manual-belum-jadi-list");
+  if (manualListEl) {
+    if (!reportBlocks.length) {
+      manualListEl.innerHTML = `<p class="text-xs text-slate-500 col-span-full">Belum ada model terdaftar.</p>`;
+    } else {
+      manualListEl.innerHTML = reportBlocks
+        .map(
+          (b) => `
+          <div class="p-2.5 rounded-xl bg-slate-900 border ${b.hasManualBelum ? "border-amber-400/60" : "border-slate-800"} flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-white truncate">${escapeHtml(b.modelName)}</p>
+              <p class="text-[10px] text-slate-400">Auto MO: <span class="font-mono text-cyan-300">${b.autoBelumJadi}</span> ${b.hasManualBelum ? '<span class="text-amber-300 font-semibold">(Manual)</span>' : ""}</p>
+            </div>
+            <input type="number" min="0" data-manual-belum-key="${escapeHtml(b.modelKey)}"
+              value="${b.hasManualBelum ? b.belumJadi : ""}"
+              placeholder="${b.autoBelumJadi}"
+              class="w-20 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono font-bold text-amber-200 text-right focus:outline-none focus:border-amber-400" />
+          </div>`
+        )
+        .join("");
+
+      manualListEl.querySelectorAll("[data-manual-belum-key]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const mKey = inp.getAttribute("data-manual-belum-key");
+          setManualBelumJadiValue(dateVal, mKey, inp.value);
+          renderReport();
+        });
+      });
+    }
+  }
+
   window.__latestReportImageData = {
+    titleId: titles.titleId,
+    titleZh: titles.titleZh,
     blocks: reportBlocks,
     timestampStr,
     dateVal
@@ -1294,28 +1373,41 @@ function renderReport() {
   renderReportImagePreview();
 }
 
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
 function buildReportCanvas(data) {
   const blocks = (data && data.blocks && data.blocks.length)
     ? data.blocks
     : [{ modelName: "BELUM ADA MODEL", prodToday: 0, produkJadi: 0, belumJadi: 0, produkRusak: 0, produkDikirim: 0 }];
   const timestampStr = (data && data.timestampStr) || formatCompactReportTimestamp(todayISO());
+  const titleId = (data && data.titleId) || "LAPORAN PRODUKSI HARIAN";
+  const titleZh = data && data.titleZh !== undefined ? data.titleZh : "每日生产报告";
 
   const dpr = 2;
-  const width = 920;
-  const padX = 16;
-  const tableW = width - padX * 2;
-  const colW = tableW / 5;
+  const width = 960;
+  const padX = 28;
+  const cardW = width - padX * 2;
+  const colW = cardW / 5;
 
-  const headerH = 112;
-  const bannerH = 42;
-  const subHeaderH = 58;
-  const valueH = 44;
-  const gapAfterBlock = 24;
-  const blockTotalH = bannerH + subHeaderH + valueH;
-  const footerBoxH = 44;
-  const bottomPad = 18;
+  const topHeaderH = titleZh ? 148 : 118;
+  const modelHeaderH = 48;
+  const colLabelH = 60;
+  const colValueH = 56;
+  const cardH = modelHeaderH + colLabelH + colValueH;
+  const cardGap = 22;
+  const footerH = 54;
+  const bottomPad = 26;
 
-  const height = headerH + blocks.length * (blockTotalH + gapAfterBlock) + footerBoxH + bottomPad;
+  const height = topHeaderH + blocks.length * (cardH + cardGap) + footerH + bottomPad;
 
   const canvas = document.createElement("canvas");
   canvas.width = width * dpr;
@@ -1323,63 +1415,107 @@ function buildReportCanvas(data) {
   const ctx = canvas.getContext("2d");
   ctx.scale(dpr, dpr);
 
-  // Clean white background
-  ctx.fillStyle = "#ffffff";
+  // Modern Deep-Navy Studio Background matching PipTrack
+  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+  bgGrad.addColorStop(0, "#060b16");
+  bgGrad.addColorStop(0.5, "#0a1224");
+  bgGrad.addColorStop(1, "#060b16");
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle light grid lines in background like spreadsheet
-  ctx.strokeStyle = "#e5e7eb";
-  ctx.lineWidth = 1;
-  for (let gx = padX; gx <= width - padX; gx += colW) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, height);
-    ctx.stroke();
-  }
+  // Subtle decorative glow accents
+  const glow1 = ctx.createRadialGradient(140, 80, 10, 140, 80, 280);
+  glow1.addColorStop(0, "rgba(6, 182, 212, 0.16)");
+  glow1.addColorStop(1, "rgba(6, 182, 212, 0)");
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, width, 340);
 
-  // Title Header
-  ctx.fillStyle = "#111827";
+  const glow2 = ctx.createRadialGradient(width - 140, height - 100, 10, width - 140, height - 100, 280);
+  glow2.addColorStop(0, "rgba(16, 185, 129, 0.14)");
+  glow2.addColorStop(1, "rgba(16, 185, 129, 0)");
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, height - 340, width, 340);
+
+  // Top Header Card
+  drawRoundedRect(ctx, padX, 20, cardW, topHeaderH - 36, 20);
+  ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Top accent bar inside header
+  const accentGrad = ctx.createLinearGradient(padX + 24, 0, width - padX - 24, 0);
+  accentGrad.addColorStop(0, "#2563eb");
+  accentGrad.addColorStop(0.5, "#06b6d4");
+  accentGrad.addColorStop(1, "#10b981");
+  drawRoundedRect(ctx, width / 2 - 90, 32, 180, 5, 3);
+  ctx.fillStyle = accentGrad;
+  ctx.fill();
+
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = "500 32px Inter, Arial, sans-serif";
-  ctx.fillText("LAPORAN PRODUKSI KABINET", width / 2, 38);
-  ctx.font = "500 30px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
-  ctx.fillText("橱柜生产报告", width / 2, 80);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 30px Inter, Arial, sans-serif";
+  ctx.fillText(titleId.toUpperCase(), width / 2, titleZh ? 68 : 76);
+
+  if (titleZh) {
+    ctx.fillStyle = "#67e8f9";
+    ctx.font = "600 24px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
+    ctx.fillText(titleZh, width / 2, 106);
+  }
 
   const cols = [
-    { id: "Produksi", zh: "(今日产量)" },
-    { id: "Produk Jadi", zh: "(成品数量)" },
-    { id: "Belum Jadi", zh: "(未完成的产品)" },
-    { id: "Produk Rusak", zh: "(损坏的产品)" },
-    { id: "Produk Dikirim", zh: "(产品今天发货)" }
+    { id: "Produksi", zh: "今日产量", color: "#34d399" },
+    { id: "Produk Jadi", zh: "成品数量", color: "#38bdf8" },
+    { id: "Belum Jadi", zh: "未完成的产品", color: "#fbbf24" },
+    { id: "Produk Rusak", zh: "损坏的产品", color: "#fb7185" },
+    { id: "Produk Dikirim", zh: "产品今天发货", color: "#a78bfa" }
   ];
 
-  let curY = headerH;
+  let curY = topHeaderH;
 
   blocks.forEach((b) => {
-    // Orange model banner
-    ctx.fillStyle = "#ff9900";
-    ctx.fillRect(padX, curY, tableW, bannerH);
-    ctx.strokeStyle = "#111827";
+    // Card container
+    ctx.save();
+    drawRoundedRect(ctx, padX, curY, cardW, cardH, 18);
+    ctx.fillStyle = "#0f172a";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(padX, curY, tableW, bannerH);
+    ctx.stroke();
+    ctx.clip();
 
-    ctx.fillStyle = "#111827";
-    ctx.font = "500 22px Inter, Arial, sans-serif";
-    ctx.fillText(String(b.modelName || ""), width / 2, curY + bannerH / 2 + 1);
+    // Model header gradient banner (Amber-Orange to Cyan-Blue sleek modern bar)
+    const bannerGrad = ctx.createLinearGradient(padX, curY, padX + cardW, curY);
+    bannerGrad.addColorStop(0, "#f59e0b");
+    bannerGrad.addColorStop(0.55, "#ea580c");
+    bannerGrad.addColorStop(1, "#0284c7");
+    ctx.fillStyle = bannerGrad;
+    ctx.fillRect(padX, curY, cardW, modelHeaderH);
 
-    // Subheader row + Value row background
-    const subY = curY + bannerH;
-    const valY = subY + subHeaderH;
-
+    // Model Name
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(padX, subY, tableW, subHeaderH + valueH);
+    ctx.textAlign = "center";
+    ctx.font = "800 23px Inter, Arial, sans-serif";
+    ctx.fillText(String(b.modelName || ""), width / 2, curY + modelHeaderH / 2 + 1);
+
+    const labelY = curY + modelHeaderH;
+    const valY = labelY + colLabelH;
+
+    // Label band
+    ctx.fillStyle = "#131c31";
+    ctx.fillRect(padX, labelY, cardW, colLabelH);
+
+    // Value band
+    ctx.fillStyle = "#0b1120";
+    ctx.fillRect(padX, valY, cardW, colValueH);
 
     const vals = [
       b.prodToday,
       b.produkJadi,
       b.belumJadi,
-      Number(b.produkRusak) === 0 ? "0" : b.produkRusak,
+      b.produkRusak,
       b.produkDikirim
     ];
 
@@ -1387,36 +1523,55 @@ function buildReportCanvas(data) {
       const cx = padX + c * colW;
       const centerX = cx + colW / 2;
 
-      // Subheader cell border
-      ctx.strokeStyle = "#111827";
-      ctx.lineWidth = 1.4;
-      ctx.strokeRect(cx, subY, colW, subHeaderH);
+      if (c > 0) {
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, labelY);
+        ctx.lineTo(cx, valY + colValueH);
+        ctx.stroke();
+      }
 
-      ctx.fillStyle = "#111827";
-      ctx.font = "500 17.5px Inter, Arial, sans-serif";
-      ctx.fillText(cols[c].id, centerX, subY + 20);
-      ctx.font = "500 16.5px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
-      ctx.fillText(cols[c].zh, centerX, subY + 42);
+      // Column title ID
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "700 16.5px Inter, Arial, sans-serif";
+      ctx.fillText(cols[c].id, centerX, labelY + 21);
 
-      // Value cell border
-      ctx.strokeRect(cx, valY, colW, valueH);
-      ctx.font = "500 21px Inter, Arial, sans-serif";
-      ctx.fillText(String(vals[c] ?? 0), centerX, valY + valueH / 2 + 1);
+      // Column subtitle ZH
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "500 14.5px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
+      ctx.fillText(`(${cols[c].zh})`, centerX, labelY + 43);
+
+      // Metric Value
+      ctx.fillStyle = cols[c].color;
+      ctx.font = "800 24px 'JetBrains Mono', Inter, Arial, sans-serif";
+      ctx.fillText(String(vals[c] ?? 0), centerX, valY + colValueH / 2 + 1);
     }
 
-    curY += blockTotalH + gapAfterBlock;
+    // Divider between label and value
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, valY);
+    ctx.lineTo(padX + cardW, valY);
+    ctx.stroke();
+
+    ctx.restore();
+    curY += cardH + cardGap;
   });
 
-  // Timestamp footer box
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(padX, curY, tableW, footerBoxH);
-  ctx.strokeStyle = "#111827";
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(padX, curY, tableW, footerBoxH);
+  // Footer Timestamp Pill
+  drawRoundedRect(ctx, padX, curY, cardW, footerH, 16);
+  ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(34, 211, 238, 0.3)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 
-  ctx.fillStyle = "#111827";
-  ctx.font = "500 22px Inter, Arial, sans-serif";
-  ctx.fillText(timestampStr, width / 2, curY + footerBoxH / 2 + 1);
+  ctx.fillStyle = "#cbd5e1";
+  ctx.textAlign = "center";
+  ctx.font = "600 19px 'JetBrains Mono', Inter, Arial, sans-serif";
+  ctx.fillText(`PipTrack · ${timestampStr}`, width / 2, curY + footerH / 2 + 1);
 
   return canvas;
 }
@@ -1435,7 +1590,11 @@ async function downloadReportAsImage(format = "jpg") {
   const isPng = format === "png";
   const mime = isPng ? "image/png" : "image/jpeg";
   const ext = isPng ? "png" : "jpg";
-  const fileName = `Laporan_Produksi_Kabinet_${data.dateVal || todayISO()}.${ext}`;
+  const slugTitle = String(data.titleId || "Laporan_Produksi")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "Laporan_Produksi";
+  const fileName = `${slugTitle}_${data.dateVal || todayISO()}.${ext}`;
 
   await new Promise((resolve) => {
     canvas.toBlob(
@@ -1736,27 +1895,27 @@ function showActionToast(message, tone = "success") {
   textEl.textContent = message;
 
   if (tone === "warning") {
-    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-amber-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
-    if (ring) ring.className = "absolute inset-0 rounded-full bg-amber-400/25 animate-ring-pulse";
+    if (card) card.className = "w-full max-w-xs bg-gradient-to-b from-slate-900 to-[#080d18] border border-amber-400/55 rounded-3xl p-6 shadow-2xl shadow-amber-950/50 text-center space-y-4 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-2xl bg-amber-400/20 animate-ring-pulse";
     if (titleEl) titleEl.textContent = "Perhatian!";
     if (iconEl) {
-      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white shadow-lg shadow-amber-500/30";
+      iconEl.className = "relative w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white shadow-lg shadow-amber-500/30 border border-amber-300/30";
       iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>`;
     }
   } else if (tone === "info") {
-    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-cyan-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
-    if (ring) ring.className = "absolute inset-0 rounded-full bg-cyan-400/25 animate-ring-pulse";
+    if (card) card.className = "w-full max-w-xs bg-gradient-to-b from-slate-900 to-[#080d18] border border-cyan-400/55 rounded-3xl p-6 shadow-2xl shadow-cyan-950/60 text-center space-y-4 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-2xl bg-cyan-400/20 animate-ring-pulse";
     if (titleEl) titleEl.textContent = "Informasi";
     if (iconEl) {
-      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-cyan-500/30";
+      iconEl.className = "relative w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-cyan-500/30 border border-cyan-300/30";
       iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z"/></svg>`;
     }
   } else {
-    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-emerald-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
-    if (ring) ring.className = "absolute inset-0 rounded-full bg-emerald-400/25 animate-ring-pulse";
+    if (card) card.className = "w-full max-w-xs bg-gradient-to-b from-slate-900 to-[#080d18] border border-cyan-500/50 rounded-3xl p-6 shadow-2xl shadow-cyan-950/60 text-center space-y-4 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-2xl bg-cyan-400/25 animate-ring-pulse";
     if (titleEl) titleEl.textContent = "Berhasil!";
     if (iconEl) {
-      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-emerald-500/30";
+      iconEl.className = "relative w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 via-cyan-500 to-emerald-500 flex items-center justify-center text-white shadow-lg shadow-cyan-500/30 border border-cyan-300/30";
       iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path class="animate-check-draw" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
     }
   }
@@ -2371,6 +2530,27 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("report-date").value = date;
     renderAll();
     showActionToast(`Log produksi ${model.name} (+${production} unit) tersimpan & stok BOM terpotong`);
+  });
+
+  document.getElementById("report-custom-title-id")?.addEventListener("input", (e) => {
+    localStorage.setItem(REPORT_TITLE_ID_KEY, e.target.value);
+    renderReport();
+  });
+  document.getElementById("report-custom-title-zh")?.addEventListener("input", (e) => {
+    localStorage.setItem(REPORT_TITLE_ZH_KEY, e.target.value);
+    renderReport();
+  });
+  document.getElementById("reset-report-title-btn")?.addEventListener("click", () => {
+    localStorage.removeItem(REPORT_TITLE_ID_KEY);
+    localStorage.removeItem(REPORT_TITLE_ZH_KEY);
+    renderReport();
+    showActionToast("Judul laporan dikembalikan ke default", "info");
+  });
+  document.getElementById("clear-all-belum-jadi-btn")?.addEventListener("click", () => {
+    const dateVal = document.getElementById("report-date").value || todayISO();
+    clearManualBelumJadiForDate(dateVal);
+    renderReport();
+    showActionToast("Produk Belum Jadi kembali mengikuti hitung otomatis MO", "info");
   });
 
   document.getElementById("report-date").addEventListener("change", renderReport);
