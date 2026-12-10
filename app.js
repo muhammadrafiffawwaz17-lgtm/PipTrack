@@ -8,10 +8,16 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.5.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
-const LOCAL_STORAGE_KEY = "piptrack_local_state_v1";
+const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
+
+const FIXED_OWNER_ROLE = Object.freeze({
+  id: "OWNER",
+  label: "Pemilik (Terkunci Permanen)",
+  immutable: true
+});
 
 let db = null;
 let auth = null;
@@ -21,18 +27,35 @@ let deferredInstallPrompt = null;
 
 let state = {
   models: [],
+  bomMaterials: [],
+  moList: [],
   logs: [],
-  users: []
+  ownerProfile: Object.freeze({
+    role: "OWNER",
+    roleLabel: FIXED_OWNER_ROLE.label,
+    locked: true
+  })
 };
 
 const TAB_LABELS = {
-  dashboard: "Input & Siklus",
-  report: "Laporan Grup",
+  dashboard: "Dashboard & Produksi",
+  materials: "Master Material (BOM)",
+  "mo-list": "MO List / Material Datang",
+  "add-model": "Tambah Model",
+  report: "Laporan Harian",
   history: "Riwayat Transaksi",
   users: "Akun & Peran"
 };
 
-// Automatic Cache Purge & Service Worker Registration (GloveTrack Architecture)
+function enforceImmutableOwnerRole() {
+  state.ownerProfile = Object.freeze({
+    role: "OWNER",
+    roleLabel: FIXED_OWNER_ROLE.label,
+    locked: true
+  });
+  return FIXED_OWNER_ROLE;
+}
+
 async function setupAutoCacheAndSW() {
   try {
     const savedVersion = localStorage.getItem(VERSION_KEY);
@@ -94,7 +117,7 @@ function todayISO() {
 
 function getActiveUserId() {
   if (currentUser && currentUser.uid) return currentUser.uid;
-  return "demo-user-local";
+  return "owner-local-session";
 }
 
 function initFirebaseSafe() {
@@ -113,7 +136,7 @@ function initFirebaseSafe() {
           isDemoMode = false;
           currentUser = user;
           await loadCloudData();
-          showMainApp("Admin / Operator");
+          showMainApp();
         } else if (!isDemoMode) {
           currentUser = null;
           showLoginScreen();
@@ -128,32 +151,69 @@ function initFirebaseSafe() {
 }
 
 function loadLocalState() {
+  enforceImmutableOwnerRole();
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       state.models = Array.isArray(parsed.models) ? parsed.models : [];
+      state.bomMaterials = Array.isArray(parsed.bomMaterials) ? parsed.bomMaterials : [];
+      state.moList = Array.isArray(parsed.moList) ? parsed.moList : [];
       state.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
-      state.users = Array.isArray(parsed.users) ? parsed.users : [];
     }
   } catch (_) {}
 
   if (!state.models.length) {
+    const defaultModelId = "mdl-sample-1";
     state.models = [
       {
-        id: "mdl-sample-1",
+        id: defaultModelId,
         name: "Model A-101",
-        line: "Line 1",
+        line: "Pre Assembly",
         cycle: 1,
-        currentStock: 120,
+        currentStock: 0,
         userId: getActiveUserId()
       }
     ];
+    if (!state.bomMaterials.length) {
+      state.bomMaterials = [
+        {
+          id: "bom-sample-1",
+          modelId: defaultModelId,
+          modelName: "Model A-101",
+          code: "MAT-GL-01",
+          name: "Pintu Kaca Utama",
+          usagePerUnit: 1,
+          stock: 100,
+          userId: getActiveUserId()
+        },
+        {
+          id: "bom-sample-2",
+          modelId: defaultModelId,
+          modelName: "Model A-101",
+          code: "MAT-HG-02",
+          name: "Engsel Pintu",
+          usagePerUnit: 2,
+          stock: 200,
+          userId: getActiveUserId()
+        }
+      ];
+    }
   }
 }
 
 function saveLocalState() {
-  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+  enforceImmutableOwnerRole();
+  localStorage.setItem(
+    LOCAL_STORAGE_KEY,
+    JSON.stringify({
+      models: state.models,
+      bomMaterials: state.bomMaterials,
+      moList: state.moList,
+      logs: state.logs,
+      ownerRole: "OWNER"
+    })
+  );
 }
 
 async function loadCloudData() {
@@ -161,43 +221,41 @@ async function loadCloudData() {
   if (!db || !currentUser) return;
   try {
     const uid = currentUser.uid;
-    const [modelsSnap, logsSnap] = await Promise.all([
+    const [modelsSnap, bomSnap, moSnap, logsSnap] = await Promise.all([
       db.collection("piptrack_models").where("userId", "==", uid).get(),
+      db.collection("piptrack_bom_materials").where("userId", "==", uid).get(),
+      db.collection("piptrack_mo_list").where("userId", "==", uid).get(),
       db.collection("piptrack_logs").where("userId", "==", uid).get()
     ]);
 
-    const cloudModels = modelsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const cloudLogs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-
-    if (cloudModels.length) state.models = cloudModels;
-    if (cloudLogs.length) state.logs = cloudLogs;
+    if (!modelsSnap.empty) state.models = modelsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!bomSnap.empty) state.bomMaterials = bomSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!moSnap.empty) state.moList = moSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!logsSnap.empty) state.logs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     saveLocalState();
   } catch (err) {
     console.warn("Gagal membaca data cloud, memakai cache lokal:", err);
   }
 }
 
-async function persistModel(model) {
-  model.userId = getActiveUserId();
+async function persistDoc(collectionName, item) {
+  item.userId = getActiveUserId();
   saveLocalState();
   if (db && currentUser && !isDemoMode) {
     try {
-      await db.collection("piptrack_models").doc(model.id).set(model, { merge: true });
+      await db.collection(collectionName).doc(item.id).set(item, { merge: true });
     } catch (err) {
-      console.warn("Gagal simpan model ke cloud:", err);
+      console.warn(`Gagal simpan ke ${collectionName}:`, err);
     }
   }
 }
 
-async function persistLog(logEntry) {
-  logEntry.userId = getActiveUserId();
+async function deleteDocCloud(collectionName, docId) {
   saveLocalState();
   if (db && currentUser && !isDemoMode) {
     try {
-      await db.collection("piptrack_logs").doc(logEntry.id).set(logEntry, { merge: true });
-    } catch (err) {
-      console.warn("Gagal simpan log ke cloud:", err);
-    }
+      await db.collection(collectionName).doc(docId).delete();
+    } catch (_) {}
   }
 }
 
@@ -206,13 +264,22 @@ function showLoginScreen() {
   document.getElementById("login-screen").classList.remove("hidden");
 }
 
-function showMainApp(roleLabel) {
+function showMainApp() {
+  enforceImmutableOwnerRole();
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("main-screen").classList.remove("hidden");
-  document.getElementById("active-user-info").textContent = `Peran Aktif: ${roleLabel}`;
+
+  const emailDisplay =
+    currentUser && currentUser.email
+      ? `${currentUser.email} (Pemilik)`
+      : isDemoMode
+      ? "Akun Pemilik Lokal (Mode Demo)"
+      : "Akun Pemilik";
+
+  document.getElementById("owner-account-email").textContent = emailDisplay;
   document.getElementById("sync-status").textContent = isDemoMode
-    ? "Mode Demo Lokal"
-    : "Cloud Singkron";
+    ? "Mode Demo Lokal · Pemilik"
+    : "Cloud Singkron · Pemilik";
 
   renderAll();
   checkBackgroundReleaseOnce();
@@ -222,13 +289,35 @@ function calculateProduction(todayStock, shipped, damaged, prevStock) {
   return Number(todayStock || 0) + Number(shipped || 0) + Number(damaged || 0) - Number(prevStock || 0);
 }
 
-function updateFormulaPreview() {
+function updateFormulaAndBomPreview() {
+  const modelId = document.getElementById("log-model-select").value;
   const prev = Number(document.getElementById("log-prev-stock").value || 0);
   const today = Number(document.getElementById("log-today-stock").value || 0);
   const shipped = Number(document.getElementById("log-shipped").value || 0);
   const damaged = Number(document.getElementById("log-damaged").value || 0);
   const prod = calculateProduction(today, shipped, damaged, prev);
   document.getElementById("calc-production").textContent = prod;
+
+  const previewEl = document.getElementById("bom-deduction-preview");
+  const modelBoms = state.bomMaterials.filter((b) => b.modelId === modelId);
+
+  if (!modelBoms.length) {
+    previewEl.innerHTML = `<p class="text-amber-300/90">Model ini belum memiliki daftar material BOM. Tambahkan di menu <strong>Master Material (BOM)</strong>.</p>`;
+    return;
+  }
+
+  previewEl.innerHTML = modelBoms
+    .map((b) => {
+      const ratio = Number(b.usagePerUnit || 1);
+      const totalUsed = Math.max(0, prod) * ratio;
+      const remain = Number(b.stock || 0) - totalUsed;
+      const warnClass = remain < 0 ? "text-rose-400 font-bold" : "text-emerald-300 font-semibold";
+      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0">
+        <span><strong class="font-mono text-indigo-300">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-slate-400">(${ratio}x / unit)</span></span>
+        <span class="font-mono">Stok: ${b.stock} → Terpakai: <strong class="text-amber-300">-${totalUsed}</strong> → Sisa: <span class="${warnClass}">${remain}</span></span>
+      </div>`;
+    })
+    .join("");
 }
 
 function syncPrevStockFromSelectedModel() {
@@ -238,13 +327,15 @@ function syncPrevStockFromSelectedModel() {
     document.getElementById("log-prev-stock").value = Number(model.currentStock || 0);
     document.getElementById("cycle-indicator").textContent = `Siklus #${model.cycle || 1}`;
   }
-  updateFormulaPreview();
+  updateFormulaAndBomPreview();
 }
 
 function renderKpi() {
   const totalModels = state.models.length;
-  const totalStock = state.models.reduce((acc, m) => acc + Number(m.currentStock || 0), 0);
+  const totalMatTypes = state.bomMaterials.length;
+  const totalMatStock = state.bomMaterials.reduce((acc, b) => acc + Number(b.stock || 0), 0);
   const todayStr = todayISO();
+
   const todayProd = state.logs
     .filter((l) => l.date === todayStr)
     .reduce((acc, l) => {
@@ -255,59 +346,104 @@ function renderKpi() {
       return acc + val;
     }, 0);
 
+  const todayMoQty = state.moList
+    .filter((m) => m.date === todayStr)
+    .reduce((acc, m) => acc + Number(m.qty || 0), 0);
+
   document.getElementById("kpi-models").textContent = totalModels;
-  document.getElementById("kpi-stock").textContent = totalStock.toLocaleString("id-ID");
+  document.getElementById("kpi-mat-types").textContent = totalMatTypes;
+  document.getElementById("kpi-mat-stock").textContent = totalMatStock.toLocaleString("id-ID");
   document.getElementById("kpi-today-prod").textContent = todayProd.toLocaleString("id-ID");
-  document.getElementById("kpi-logs").textContent = state.logs.length;
+  document.getElementById("kpi-material-in").textContent = todayMoQty.toLocaleString("id-ID");
 }
 
 function renderModels() {
-  const select = document.getElementById("log-model-select");
+  const logSelect = document.getElementById("log-model-select");
+  const bomSelect = document.getElementById("bom-model-select");
+  const moModelFilter = document.getElementById("mo-model-filter");
   const grid = document.getElementById("models-list");
-  select.innerHTML = "";
+  const regTbody = document.getElementById("registered-models-tbody");
+
+  const prevSelectedLog = logSelect.value;
+  const prevSelectedBom = bomSelect.value;
+  const prevSelectedMoFilter = moModelFilter.value;
+
+  logSelect.innerHTML = "";
+  bomSelect.innerHTML = "";
+  moModelFilter.innerHTML = `<option value="ALL">Semua Model</option>`;
   grid.innerHTML = "";
+  regTbody.innerHTML = "";
 
   state.models.forEach((m) => {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    opt.textContent = `${m.name} · ${m.line || "Umum"} [Siklus #${m.cycle || 1}]`;
-    select.appendChild(opt);
+    const opt1 = document.createElement("option");
+    opt1.value = m.id;
+    opt1.textContent = `${m.name} · ${m.line || "Umum"} [Siklus #${m.cycle || 1}]`;
+    logSelect.appendChild(opt1);
 
-    const stockNum = Number(m.currentStock || 0);
-    const barPercent = Math.min(100, Math.max(12, Math.round((stockNum % 500) / 5)));
+    const opt2 = document.createElement("option");
+    opt2.value = m.id;
+    opt2.textContent = `${m.name} (${m.line || "Umum"})`;
+    bomSelect.appendChild(opt2);
+
+    const opt3 = document.createElement("option");
+    opt3.value = m.id;
+    opt3.textContent = m.name;
+    moModelFilter.appendChild(opt3);
+
+    const modelBoms = state.bomMaterials.filter((b) => b.modelId === m.id);
+    const bomHtml = modelBoms.length
+      ? modelBoms
+          .map(
+            (b) => `<div class="flex items-center justify-between text-[11px] py-1 border-b border-slate-800/70 last:border-b-0">
+              <span class="truncate pr-2"><span class="font-mono text-indigo-300">${escapeHtml(b.code)}</span> · ${escapeHtml(b.name)} <span class="text-amber-300">(${b.usagePerUnit}x)</span></span>
+              <strong class="font-mono ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"} shrink-0">${Number(b.stock || 0)} pcs</strong>
+            </div>`
+          )
+          .join("")
+      : `<p class="text-[11px] text-slate-500 italic">Belum ada material BOM terdaftar</p>`;
 
     const tile = document.createElement("div");
-    tile.className = "bg-slate-950/90 border border-slate-800/90 hover:border-cyan-500/35 rounded-2xl p-4 flex flex-col justify-between gap-3.5 transition";
+    tile.className = "bg-slate-950/90 border border-slate-800/90 hover:border-cyan-500/35 rounded-2xl p-4 flex flex-col justify-between gap-3 transition";
     tile.innerHTML = `
       <div class="space-y-2.5">
         <div class="flex items-start justify-between gap-2">
           <div>
-            <p class="font-bold text-white text-sm">${escapeHtml(m.name)} <span class="text-slate-400 font-normal">· ${escapeHtml(m.line || "Line Umum")}</span></p>
-            <p class="text-[11px] text-emerald-400 font-medium mt-0.5">Status Aktif · Siklus #${m.cycle || 1}</p>
+            <p class="font-bold text-white text-sm">${escapeHtml(m.name)}</p>
+            <p class="text-[11px] text-slate-400">${escapeHtml(m.line || "Line Umum")} · Siklus #${m.cycle || 1}</p>
           </div>
-          <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/15 text-cyan-300 border border-cyan-500/30 font-bold shrink-0">
-            #${m.cycle || 1}
+          <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold shrink-0">
+            Jadi: ${Number(m.currentStock || 0)}
           </span>
         </div>
 
-        <div class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800/80">
-          <div class="flex items-center justify-between text-xs mb-1.5">
-            <span class="text-slate-400">Stok Berjalan</span>
-            <strong class="text-sm text-white font-mono tabular-nums">${stockNum.toLocaleString("id-ID")} unit</strong>
-          </div>
-          <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-            <div class="h-full rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" style="width: ${barPercent}%"></div>
-          </div>
+        <div class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800/80 space-y-1">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sisa Stok Material (${modelBoms.length} Jenis)</p>
+          ${bomHtml}
         </div>
       </div>
 
       <button type="button" data-reset-id="${m.id}"
         class="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 border border-slate-800 hover:border-rose-500/35 text-xs font-semibold transition">
-        ▷ Mulai Siklus Baru (Dari 0)
+        ▷ Mulai Siklus Baru (Stok Jadi dari 0)
       </button>
     `;
     grid.appendChild(tile);
+
+    const row = document.createElement("tr");
+    row.className = "hover:bg-slate-800/40 transition";
+    row.innerHTML = `
+      <td class="py-2.5 px-3 font-semibold text-white">${escapeHtml(m.name)}</td>
+      <td class="py-2.5 px-3 text-slate-300">${escapeHtml(m.line || "Line Umum")}</td>
+      <td class="py-2.5 px-3 text-cyan-300 font-semibold">#${m.cycle || 1}</td>
+      <td class="py-2.5 px-3 text-indigo-300 font-semibold">${modelBoms.length} jenis material</td>
+      <td class="py-2.5 px-3 font-mono tabular-nums">${Number(m.currentStock || 0)} unit</td>
+    `;
+    regTbody.appendChild(row);
   });
+
+  if (prevSelectedLog && state.models.some((m) => m.id === prevSelectedLog)) logSelect.value = prevSelectedLog;
+  if (prevSelectedBom && state.models.some((m) => m.id === prevSelectedBom)) bomSelect.value = prevSelectedBom;
+  if (prevSelectedMoFilter) moModelFilter.value = prevSelectedMoFilter;
 
   grid.querySelectorAll("[data-reset-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -316,12 +452,103 @@ function renderModels() {
       if (!target) return;
       target.cycle = Number(target.cycle || 1) + 1;
       target.currentStock = 0;
-      await persistModel(target);
+      await persistDoc("piptrack_models", target);
       renderAll();
     });
   });
 
+  renderMoMaterialDropdown();
   syncPrevStockFromSelectedModel();
+}
+
+function renderMoMaterialDropdown() {
+  const filterModelId = document.getElementById("mo-model-filter").value;
+  const matSelect = document.getElementById("mo-material-select");
+  matSelect.innerHTML = "";
+
+  const items =
+    filterModelId && filterModelId !== "ALL"
+      ? state.bomMaterials.filter((b) => b.modelId === filterModelId)
+      : state.bomMaterials;
+
+  if (!items.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "-- Belum ada material BOM --";
+    matSelect.appendChild(opt);
+    return;
+  }
+
+  items.forEach((b) => {
+    const opt = document.createElement("option");
+    opt.value = b.id;
+    opt.textContent = `[${b.code}] ${b.name} — ${b.modelName} (Sisa: ${b.stock} pcs)`;
+    matSelect.appendChild(opt);
+  });
+}
+
+function renderBomMaterials() {
+  const tbody = document.getElementById("bom-materials-tbody");
+  const q = (document.getElementById("bom-search").value || "").toLowerCase().trim();
+  tbody.innerHTML = "";
+
+  const filtered = state.bomMaterials.filter((b) => {
+    if (!q) return true;
+    return (
+      (b.code || "").toLowerCase().includes(q) ||
+      (b.name || "").toLowerCase().includes(q) ||
+      (b.modelName || "").toLowerCase().includes(q)
+    );
+  });
+
+  filtered.forEach((b) => {
+    const tr = document.createElement("tr");
+    tr.className = "hover:bg-slate-800/40 transition";
+    tr.innerHTML = `
+      <td class="py-2.5 px-3 font-semibold text-white">${escapeHtml(b.modelName)}</td>
+      <td class="py-2.5 px-3 font-mono text-indigo-300 font-bold">${escapeHtml(b.code)}</td>
+      <td class="py-2.5 px-3 text-slate-200">${escapeHtml(b.name)}</td>
+      <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-xs">${b.usagePerUnit} pcs / 1 prod</span></td>
+      <td class="py-2.5 px-3 font-mono font-bold ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"}">${Number(b.stock || 0)} pcs</td>
+      <td class="py-2.5 px-3">
+        <button type="button" data-del-bom="${b.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold">
+          Hapus
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  tbody.querySelectorAll("[data-del-bom]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-bom");
+      state.bomMaterials = state.bomMaterials.filter((item) => item.id !== id);
+      await deleteDocCloud("piptrack_bom_materials", id);
+      renderAll();
+    });
+  });
+}
+
+function renderMoList() {
+  const tbody = document.getElementById("mo-tbody");
+  const filterDate = document.getElementById("mo-filter-date").value;
+  tbody.innerHTML = "";
+
+  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+  rows.forEach((m) => {
+    const tr = document.createElement("tr");
+    tr.className = "hover:bg-slate-800/40 transition";
+    tr.innerHTML = `
+      <td class="py-2.5 px-3 font-mono text-xs whitespace-nowrap">${escapeHtml(m.date)}</td>
+      <td class="py-2.5 px-3 font-mono text-sky-300 font-bold whitespace-nowrap">${escapeHtml(m.moNumber)}</td>
+      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(m.modelName)}</td>
+      <td class="py-2.5 px-3 font-mono text-indigo-300 whitespace-nowrap">${escapeHtml(m.materialCode)}</td>
+      <td class="py-2.5 px-3 text-slate-200">${escapeHtml(m.materialName)}</td>
+      <td class="py-2.5 px-3 font-mono font-bold text-emerald-400 tabular-nums">+${Number(m.qty || 0)} pcs</td>
+      <td class="py-2.5 px-3 text-slate-400 text-xs">${escapeHtml(m.note || "-")}</td>
+    `;
+    tbody.appendChild(tr);
+  });
 }
 
 function renderHistory() {
@@ -331,14 +558,21 @@ function renderHistory() {
 
   const filtered = state.logs.filter((l) => {
     if (!query) return true;
+    const dedText = (l.deductions || []).map((d) => `${d.code} ${d.name}`).join(" ").toLowerCase();
     return (
       (l.modelName || "").toLowerCase().includes(query) ||
       (l.date || "").toLowerCase().includes(query) ||
-      String(l.cycle || "").includes(query)
+      dedText.includes(query)
     );
   });
 
   filtered.forEach((l) => {
+    const dedSummary = (l.deductions || []).length
+      ? l.deductions
+          .map((d) => `<span class="inline-block mr-1.5 px-2 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-amber-300">${escapeHtml(d.code)}: -${d.usedQty} (${d.ratio}x)</span>`)
+          .join("")
+      : `<span class="text-xs text-slate-500">—</span>`;
+
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-800/40 transition";
     tr.innerHTML = `
@@ -350,7 +584,7 @@ function renderHistory() {
       <td class="py-2.5 px-3 font-mono tabular-nums">${l.shipped}</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${l.damaged}</td>
       <td class="py-2.5 px-3 font-bold text-emerald-400 font-mono tabular-nums">+${l.production}</td>
-      <td class="py-2.5 px-3 font-mono tabular-nums">${l.manualOverride !== null && l.manualOverride !== undefined ? l.manualOverride : "—"}</td>
+      <td class="py-2.5 px-3">${dedSummary}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -360,6 +594,7 @@ function renderReport() {
   const dateVal = document.getElementById("report-date").value || todayISO();
   const overrideSelect = document.getElementById("override-log-select");
   const dayLogs = state.logs.filter((l) => l.date === dateVal);
+  const dayMos = state.moList.filter((m) => m.date === dateVal);
 
   overrideSelect.innerHTML = "";
   dayLogs.forEach((l) => {
@@ -377,61 +612,80 @@ function renderReport() {
       : "";
 
   const lines = [
-    `LAPORAN PRODUKSI & STOK / 生产与库存日报`,
+    `LAPORAN HARIAN PRODUKSI, MO MATERIAL & SISA STOK / 生产、MO来料与库存日报`,
     `Tanggal / 日期: ${dateVal}`,
-    `----------------------------------------`
+    `========================================`
   ];
 
-  if (!dayLogs.length) {
-    lines.push("Belum ada log pada tanggal ini / 当日暂无记录。");
+  let totalProd = 0;
+  let totalMoIn = 0;
+
+  if (!dayLogs.length && !dayMos.length) {
+    lines.push("Belum ada log produksi maupun MO material datang pada tanggal ini / 当日暂无记录。");
   } else {
-    let totalProd = 0;
-    dayLogs.forEach((l) => {
-      const effectiveProd =
-        l.manualOverride !== null && l.manualOverride !== undefined
-          ? Number(l.manualOverride)
-          : Number(l.production);
-      totalProd += effectiveProd;
-      const overrideTag =
-        l.manualOverride !== null && l.manualOverride !== undefined ? " [Manual / 手动调整]" : "";
-      lines.push(
-        `• ${l.modelName} (Siklus/周期 #${l.cycle || 1}): Produksi/产量 ${effectiveProd}${overrideTag} | Stok/库存 ${l.todayStock} | Kirim/发货 ${l.shipped} | Rusak/不良 ${l.damaged}`
-      );
-    });
-    lines.push(`----------------------------------------`);
-    lines.push(`Total Produksi / 总产量: ${totalProd}`);
+    if (dayLogs.length) {
+      lines.push(`[1. HASIL PRODUKSI & PEMAKAIAN MATERIAL / 生产产量与物料消耗]`);
+      dayLogs.forEach((l) => {
+        const effectiveProd =
+          l.manualOverride !== null && l.manualOverride !== undefined
+            ? Number(l.manualOverride)
+            : Number(l.production);
+        totalProd += effectiveProd;
+        const overrideTag =
+          l.manualOverride !== null && l.manualOverride !== undefined ? " [Manual / 手动]" : "";
+        lines.push(
+          `• ${l.modelName} (Siklus/周期 #${l.cycle || 1}): Produksi/产量 ${effectiveProd}${overrideTag} | Stok Jadi/成品库存 ${l.todayStock} | Kirim/发货 ${l.shipped} | Rusak/不良 ${l.damaged}`
+        );
+        if (Array.isArray(l.deductions) && l.deductions.length) {
+          l.deductions.forEach((d) => {
+            lines.push(
+              `   ↳ Pakai Material/物料消耗 [${d.code}] ${d.name} (${d.ratio}x): -${d.usedQty} pcs`
+            );
+          });
+        }
+      });
+    }
+
+    if (dayMos.length) {
+      lines.push(`----------------------------------------`);
+      lines.push(`[2. MO LIST MATERIAL DATANG (PENGAMBILAN) / MO来料与领料清单]`);
+      dayMos.forEach((m) => {
+        const qty = Number(m.qty || 0);
+        totalMoIn += qty;
+        const noteStr = m.note ? ` | Ket: ${m.note}` : "";
+        lines.push(
+          `• MO: ${m.moNumber} | ${m.modelName} | [${m.materialCode}] ${m.materialName}: +${qty} pcs${noteStr}`
+        );
+      });
+    }
+
+    if (state.bomMaterials.length) {
+      lines.push(`----------------------------------------`);
+      lines.push(`[3. SISA STOK MATERIAL TERKINI / 当前物料结余库存]`);
+      state.bomMaterials.forEach((b) => {
+        lines.push(
+          `• ${b.modelName} — [${b.code}] ${b.name} (${b.usagePerUnit}x): Sisa/结余 ${b.stock} pcs`
+        );
+      });
+    }
+
+    lines.push(`========================================`);
+    lines.push(`Total Produksi / 总产量: ${totalProd} unit`);
+    lines.push(`Total MO Material Datang / 总MO来料: ${totalMoIn} pcs`);
   }
 
-  document.getElementById("report-output").value = lines.join("\n");
-}
-
-function renderUsersTab() {
-  const list = document.getElementById("users-role-list");
-  list.innerHTML = `
-    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-      <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-400">Peran Sistem</span>
-      <p class="font-bold text-white text-sm">Admin</p>
-      <p class="text-xs text-slate-400 leading-relaxed">Akses penuh: tambah model, reset siklus ke 0, input log, override laporan, ekspor data.</p>
-    </div>
-    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-      <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Peran Sistem</span>
-      <p class="font-bold text-white text-sm">Supervisor</p>
-      <p class="text-xs text-slate-400 leading-relaxed">Input harian, penyesuaian angka laporan grup, dan ekspor riwayat.</p>
-    </div>
-    <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-      <span class="text-[11px] font-bold uppercase tracking-wider text-blue-400">Peran Sistem</span>
-      <p class="font-bold text-white text-sm">Operator</p>
-      <p class="text-xs text-slate-400 leading-relaxed">Input log harian dan melihat laporan serta riwayat.</p>
-    </div>
-  `;
+  document.getElementById("report-output").value = lines.join("
+");
 }
 
 function renderAll() {
+  enforceImmutableOwnerRole();
   renderKpi();
   renderModels();
+  renderBomMaterials();
+  renderMoList();
   renderHistory();
   renderReport();
-  renderUsersTab();
 }
 
 function exportCsv() {
@@ -443,8 +697,8 @@ function exportCsv() {
     "StokHariIni",
     "Shipped",
     "Damaged",
-    "ProduksiOtomatis",
-    "OverrideManual"
+    "Produksi",
+    "RincianMaterialTerpakai"
   ];
   const rows = state.logs.map((l) => [
     l.date,
@@ -454,20 +708,21 @@ function exportCsv() {
     l.todayStock,
     l.shipped,
     l.damaged,
-    l.production,
-    l.manualOverride ?? ""
+    l.manualOverride ?? l.production,
+    (l.deductions || []).map((d) => `${d.code}:${d.name}(-${d.usedQty})`).join("; ")
   ]);
 
   const csvContent =
     [headers, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-      .join("\n");
+      .join("
+");
 
-  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `PipTrack_${todayISO()}.csv`;
+  a.download = `PipTrack_BOM_MO_${todayISO()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -475,9 +730,9 @@ function exportCsv() {
 function checkBackgroundReleaseOnce() {
   if (localStorage.getItem(RELEASE_NOTES_ID)) return;
   const banner = document.getElementById("release-banner");
-  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Pembersihan Cache Otomatis Aktif`;
+  document.getElementById("release-title").textContent = `PipTrack v${APP_VERSION} · Master Material BOM (1x/2x) & MO List`;
   document.getElementById("release-notes").textContent =
-    "Cache versi lama kini dibersihkan otomatis saat aplikasi dibuka, dan menu garis tiga di tepi kiri sudah siap digunakan.";
+    "Setiap 1 produksi otomatis mengurangi stok material model (1x/2x), dan MO List per tanggal otomatis menambah stok material.";
   banner.classList.remove("hidden");
 }
 
@@ -508,6 +763,7 @@ function closeDrawer() {
 }
 
 function switchTab(tabName) {
+  enforceImmutableOwnerRole();
   document.querySelectorAll(".nav-drawer-btn").forEach((b) => {
     const active = b.dataset.tab === tabName;
     b.className = active
@@ -531,7 +787,6 @@ window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
   document.getElementById("install-app-btn")?.classList.remove("hidden");
-  document.getElementById("header-install-btn")?.classList.remove("hidden");
 });
 
 async function triggerInstallApp() {
@@ -540,15 +795,16 @@ async function triggerInstallApp() {
   await deferredInstallPrompt.userChoice;
   deferredInstallPrompt = null;
   document.getElementById("install-app-btn")?.classList.add("hidden");
-  document.getElementById("header-install-btn")?.classList.add("hidden");
 }
 
-// Jalankan pembersihan cache otomatis segera saat skrip dimuat
 setupAutoCacheAndSW();
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("log-date").value = todayISO();
-  document.getElementById("report-date").value = todayISO();
+  enforceImmutableOwnerRole();
+  const today = todayISO();
+  document.getElementById("log-date").value = today;
+  document.getElementById("mo-date").value = today;
+  document.getElementById("report-date").value = today;
   loadLocalState();
   initFirebaseSafe();
 
@@ -573,8 +829,16 @@ document.addEventListener("DOMContentLoaded", () => {
     backdrop.addEventListener("click", closeDrawer);
   }
 
+  document.getElementById("quick-bom-btn")?.addEventListener("click", () => switchTab("materials"));
+  document.getElementById("quick-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("quick-report-btn")?.addEventListener("click", () => switchTab("report"));
+  document.getElementById("dash-to-bom-btn")?.addEventListener("click", () => switchTab("materials"));
+  document.getElementById("dash-to-report-btn")?.addEventListener("click", () => switchTab("report"));
+  document.getElementById("jump-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("jump-add-model-btn")?.addEventListener("click", () => switchTab("add-model"));
+  document.getElementById("mo-to-report-btn")?.addEventListener("click", () => switchTab("report"));
+  document.getElementById("report-to-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
   document.getElementById("install-app-btn")?.addEventListener("click", triggerInstallApp);
-  document.getElementById("header-install-btn")?.addEventListener("click", triggerInstallApp);
   document.getElementById("force-refresh-btn")?.addEventListener("click", manualPurgeAndReload);
 
   document.getElementById("login-form").addEventListener("submit", async (e) => {
@@ -600,9 +864,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("demo-mode-btn").addEventListener("click", () => {
     isDemoMode = true;
-    currentUser = { uid: "demo-user-local", email: "demo@piptrack.local" };
+    currentUser = { uid: "owner-demo-local", email: "owner@piptrack.local" };
     loadLocalState();
-    showMainApp("Admin (Mode Demo)");
+    showMainApp();
   });
 
   document.getElementById("logout-btn").addEventListener("click", async () => {
@@ -619,6 +883,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
+  // 1. Tambah Model
   document.getElementById("add-model-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = document.getElementById("new-model-name").value.trim();
@@ -635,14 +900,93 @@ document.addEventListener("DOMContentLoaded", () => {
       userId: getActiveUserId()
     };
     state.models.push(newModel);
-    await persistModel(newModel);
+    await persistDoc("piptrack_models", newModel);
     e.target.reset();
     document.getElementById("new-model-stock").value = "0";
     renderAll();
+    switchTab("materials");
   });
 
+  // 2. Tambah Master Material (BOM per Model: kode, nama, model, rasio 1 atau 2)
+  document.getElementById("bom-material-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const modelId = document.getElementById("bom-model-select").value;
+    const model = state.models.find((m) => m.id === modelId);
+    if (!model) return;
+
+    const code = document.getElementById("bom-mat-code").value.trim().toUpperCase();
+    const name = document.getElementById("bom-mat-name").value.trim();
+    const usagePerUnit = Number(document.getElementById("bom-usage-qty").value || 1);
+    const initialStock = Number(document.getElementById("bom-initial-stock").value || 0);
+    if (!code || !name) return;
+
+    const bomItem = {
+      id: "bom-" + Date.now(),
+      modelId: model.id,
+      modelName: model.name,
+      code,
+      name,
+      usagePerUnit,
+      stock: initialStock,
+      userId: getActiveUserId()
+    };
+
+    state.bomMaterials.push(bomItem);
+    await persistDoc("piptrack_bom_materials", bomItem);
+
+    document.getElementById("bom-mat-code").value = "";
+    document.getElementById("bom-mat-name").value = "";
+    document.getElementById("bom-initial-stock").value = "0";
+    renderAll();
+  });
+
+  document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
+
+  // 3. Input MO List Material Datang (per tanggal dari atasan -> menambah stok kode material)
+  document.getElementById("mo-model-filter").addEventListener("change", renderMoMaterialDropdown);
+
+  document.getElementById("mo-in-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const date = document.getElementById("mo-date").value || todayISO();
+    const moNumber = document.getElementById("mo-number").value.trim().toUpperCase();
+    const bomId = document.getElementById("mo-material-select").value;
+    const qty = Number(document.getElementById("mo-qty").value || 0);
+    const note = document.getElementById("mo-note").value.trim();
+
+    const bomItem = state.bomMaterials.find((b) => b.id === bomId);
+    if (!bomItem || !moNumber || qty <= 0) return;
+
+    bomItem.stock = Number(bomItem.stock || 0) + qty;
+    await persistDoc("piptrack_bom_materials", bomItem);
+
+    const moEntry = {
+      id: "mo-" + Date.now(),
+      date,
+      moNumber,
+      modelId: bomItem.modelId,
+      modelName: bomItem.modelName,
+      bomId: bomItem.id,
+      materialCode: bomItem.code,
+      materialName: bomItem.name,
+      qty,
+      note,
+      userId: getActiveUserId()
+    };
+
+    state.moList.unshift(moEntry);
+    await persistDoc("piptrack_mo_list", moEntry);
+
+    document.getElementById("mo-qty").value = "";
+    document.getElementById("mo-note").value = "";
+    document.getElementById("report-date").value = date;
+    renderAll();
+  });
+
+  document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
+
+  // 4. Input Produksi Harian -> Otomatis mengurangi stok setiap material model sesuai rasio (1x atau 2x)
   ["log-prev-stock", "log-today-stock", "log-shipped", "log-damaged"].forEach((id) => {
-    document.getElementById(id).addEventListener("input", updateFormulaPreview);
+    document.getElementById(id).addEventListener("input", updateFormulaAndBomPreview);
   });
 
   document.getElementById("log-model-select").addEventListener("change", syncPrevStockFromSelectedModel);
@@ -659,6 +1003,24 @@ document.addEventListener("DOMContentLoaded", () => {
     const shipped = Number(document.getElementById("log-shipped").value || 0);
     const damaged = Number(document.getElementById("log-damaged").value || 0);
     const production = calculateProduction(todayStock, shipped, damaged, prevStock);
+    const effectiveUnits = Math.max(0, production);
+
+    const modelBoms = state.bomMaterials.filter((b) => b.modelId === model.id);
+    const deductions = [];
+
+    for (const b of modelBoms) {
+      const ratio = Number(b.usagePerUnit || 1);
+      const usedQty = effectiveUnits * ratio;
+      b.stock = Number(b.stock || 0) - usedQty;
+      await persistDoc("piptrack_bom_materials", b);
+      deductions.push({
+        bomId: b.id,
+        code: b.code,
+        name: b.name,
+        ratio,
+        usedQty
+      });
+    }
 
     const logEntry = {
       id: "log-" + Date.now(),
@@ -671,17 +1033,19 @@ document.addEventListener("DOMContentLoaded", () => {
       shipped,
       damaged,
       production,
+      deductions,
       manualOverride: null,
       userId: getActiveUserId()
     };
 
     model.currentStock = todayStock;
     state.logs.unshift(logEntry);
-    await persistModel(model);
-    await persistLog(logEntry);
+    await persistDoc("piptrack_models", model);
+    await persistDoc("piptrack_logs", logEntry);
 
     document.getElementById("log-shipped").value = "0";
     document.getElementById("log-damaged").value = "0";
+    document.getElementById("report-date").value = date;
     renderAll();
   });
 
@@ -693,8 +1057,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const rawVal = document.getElementById("override-value-input").value;
     const logItem = state.logs.find((l) => l.id === id);
     if (!logItem || rawVal === "") return;
+
+    const newProd = Math.max(0, Number(rawVal));
+    if (Array.isArray(logItem.deductions)) {
+      for (const d of logItem.deductions) {
+        const bomItem = state.bomMaterials.find((b) => b.id === d.bomId);
+        const newUsed = newProd * Number(d.ratio || 1);
+        const diff = newUsed - Number(d.usedQty || 0);
+        if (bomItem) {
+          bomItem.stock = Number(bomItem.stock || 0) - diff;
+          await persistDoc("piptrack_bom_materials", bomItem);
+        }
+        d.usedQty = newUsed;
+      }
+    }
+
     logItem.manualOverride = Number(rawVal);
-    await persistLog(logItem);
+    await persistDoc("piptrack_logs", logItem);
     renderAll();
   });
 
@@ -702,8 +1081,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const id = document.getElementById("override-log-select").value;
     const logItem = state.logs.find((l) => l.id === id);
     if (!logItem) return;
+
+    const origProd = Math.max(0, Number(logItem.production || 0));
+    if (Array.isArray(logItem.deductions)) {
+      for (const d of logItem.deductions) {
+        const bomItem = state.bomMaterials.find((b) => b.id === d.bomId);
+        const origUsed = origProd * Number(d.ratio || 1);
+        const diff = origUsed - Number(d.usedQty || 0);
+        if (bomItem) {
+          bomItem.stock = Number(bomItem.stock || 0) - diff;
+          await persistDoc("piptrack_bom_materials", bomItem);
+        }
+        d.usedQty = origUsed;
+      }
+    }
+
     logItem.manualOverride = null;
-    await persistLog(logItem);
+    await persistDoc("piptrack_logs", logItem);
     renderAll();
   });
 
@@ -711,11 +1105,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const txt = document.getElementById("report-output").value;
     try {
       await navigator.clipboard.writeText(txt);
-      alert("Laporan berhasil disalin!");
+      alert("Laporan harian berhasil disalin!");
     } catch (_) {
       document.getElementById("report-output").select();
       document.execCommand("copy");
-      alert("Laporan disalin!");
+      alert("Laporan harian disalin!");
     }
   });
 

@@ -1,7 +1,7 @@
 {
-  "name": "PipTrack — Production & Stock Workspace",
+  "name": "PipTrack — Production, BOM & MO Material Workspace",
   "short_name": "PipTrack",
-  "description": "Production & Stock Workspace dengan siklus model otomatis dan laporan grup bilingual.",
+  "description": "Production & Stock Workspace dengan BOM Material (1x / 2x), MO List Material Datang, dan Laporan Harian Bilingual.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#060a12",

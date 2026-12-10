@@ -10,10 +10,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PipTrack" />
-  <title>PipTrack — Production & Stock Workspace</title>
-  <link rel="manifest" href="./manifest.json?v=2.2.0" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=2.2.0" />
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=2.2.0" />
+  <title>PipTrack — Production, BOM & MO Material Workspace</title>
+  <link rel="manifest" href="./manifest.json?v=2.5.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=2.5.0" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=2.5.0" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -35,14 +35,12 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
 <body class="bg-[#060a12] text-slate-100 min-h-screen antialiased selection:bg-cyan-500/30">
-  <!-- Ambient Glow -->
   <div class="fixed inset-0 pointer-events-none overflow-hidden -z-10">
     <div class="absolute -top-32 -left-24 w-96 h-96 rounded-full bg-blue-600/15 blur-3xl"></div>
     <div class="absolute top-1/3 -right-24 w-96 h-96 rounded-full bg-emerald-500/10 blur-3xl"></div>
   </div>
 
   <div id="app">
-    <!-- Release Notes Banner (One-time post-update) -->
     <div id="release-banner" class="hidden relative z-40 bg-gradient-to-r from-blue-600 via-cyan-600 to-emerald-600 text-white px-4 py-3 border-b border-white/15">
       <div class="max-w-7xl mx-auto flex items-center justify-between gap-4">
         <div class="flex items-start gap-2.5">
@@ -63,16 +61,16 @@
       <div class="w-full max-w-md bg-slate-900/85 backdrop-blur-xl border border-slate-800/90 rounded-3xl p-7 shadow-2xl space-y-6">
         <div class="flex items-center gap-3.5">
           <div class="w-13 h-13 p-2 rounded-2xl bg-slate-950 border border-cyan-500/30 shadow-lg shadow-cyan-500/15 flex items-center justify-center">
-            <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
+            <img src="./icon-192.png?v=2.5.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl" />
           </div>
           <div>
-            <span class="text-[10px] font-bold tracking-[0.18em] text-cyan-400 uppercase">Production & Stock</span>
+            <span class="text-[10px] font-bold tracking-[0.18em] text-cyan-400 uppercase">Production, BOM & MO</span>
             <h1 class="text-2xl font-extrabold tracking-tight text-white">PipTrack</h1>
           </div>
         </div>
 
         <p class="text-xs text-slate-400 leading-relaxed">
-          Kelola stok harian, siklus produksi per model, serta laporan grup bilingual secara presisi dalam satu ruang kerja modern.
+          Kelola BOM material per model (rasio pakai 1x/2x), input MO List pengambilan material datang per tanggal, serta potong stok material otomatis setiap produksi.
         </p>
 
         <div id="env-status" class="flex items-center gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-800 text-slate-300">
@@ -110,21 +108,18 @@
       </div>
     </section>
 
-    <!-- Main Dashboard View -->
+    <!-- Main App View -->
     <section id="main-screen" class="hidden min-h-screen flex">
-      <!-- Sidebar Backdrop (Mobile) -->
       <div id="sidebar-backdrop" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"></div>
 
-      <!-- Left Navigation Drawer (Garis 3 di tepi kiri) -->
       <aside id="left-drawer" class="fixed inset-y-0 left-0 z-50 w-72 bg-[#080d18] border-r border-slate-800/90 transform -translate-x-full lg:translate-x-0 lg:static lg:shrink-0 transition-transform duration-200 ease-out flex flex-col justify-between p-4 shadow-2xl lg:shadow-none">
         <div class="space-y-6">
-          <!-- Brand Header inside Drawer -->
           <div class="flex items-center justify-between gap-2 px-1">
             <div class="flex items-center gap-3">
-              <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
+              <img src="./icon-192.png?v=2.5.0" alt="Logo PipTrack" class="w-10 h-10 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10" />
               <div>
                 <span class="font-extrabold text-base tracking-tight text-white block leading-tight">PipTrack</span>
-                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace v2.2</span>
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Workspace v2.5</span>
               </div>
             </div>
             <button id="close-drawer-btn" type="button" aria-label="Tutup Menu" class="lg:hidden p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
@@ -132,29 +127,39 @@
             </button>
           </div>
 
-          <!-- Menu Items -->
           <nav class="space-y-1.5" aria-label="Navigasi Utama">
             <p class="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">Menu Utama</p>
             <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600/25 to-cyan-600/20 text-cyan-300 border border-cyan-500/35 transition" data-tab="dashboard">
-              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
-              <span>Input & Siklus</span>
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 5a1 1 0 011-1h4a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 12a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1v-7z"/></svg>
+              <span>Dashboard & Produksi</span>
+            </button>
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="materials">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+              <span>Master Material (BOM)</span>
+            </button>
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="mo-list">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+              <span>MO List / Material Datang</span>
+            </button>
+            <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="add-model">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+              <span>Tambah Model</span>
             </button>
             <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="report">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span>Laporan Grup (ID/中文)</span>
+              <span>Laporan Harian</span>
             </button>
             <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="history">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               <span>Riwayat Transaksi</span>
             </button>
             <button type="button" class="nav-drawer-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent transition" data-tab="users">
-              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
               <span>Akun & Peran</span>
             </button>
           </nav>
         </div>
 
-        <!-- Drawer Bottom Actions -->
         <div class="space-y-2 pt-4 border-t border-slate-800/80">
           <button id="install-app-btn" type="button" class="hidden w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4"/></svg>
@@ -178,13 +183,10 @@
         </div>
       </aside>
 
-      <!-- Content Wrapper -->
       <div class="flex-1 min-w-0 flex flex-col">
-        <!-- Top Header with Hamburger (Garis 3 di tepi kiri) -->
         <header class="sticky top-0 z-30 bg-[#080d18]/90 backdrop-blur-xl border-b border-slate-800/80">
           <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-3">
-              <!-- Hamburger Button (Garis 3 - touch area diperbesar & z-index tinggi) -->
               <button id="open-drawer-btn" type="button" aria-label="Buka Menu"
                 class="lg:hidden relative z-10 w-10 h-10 flex items-center justify-center rounded-xl bg-slate-900 active:bg-slate-700 hover:bg-slate-800 text-slate-100 border border-slate-700/90 transition cursor-pointer touch-manipulation">
                 <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
@@ -192,13 +194,12 @@
                 </svg>
               </button>
 
-              <!-- Brand Logo & Clean Status -->
               <div class="flex items-center gap-3">
-                <img src="./icon-192.png?v=2.2.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
+                <img src="./icon-192.png?v=2.5.0" alt="Logo PipTrack" class="w-9 h-9 rounded-xl border border-cyan-500/30 shadow-md shadow-cyan-500/10 shrink-0 lg:hidden" />
                 <div>
                   <div class="flex items-center gap-2">
                     <span class="font-extrabold text-base tracking-tight text-white">PipTrack</span>
-                    <span id="active-tab-title" class="text-xs px-2 py-0.5 rounded-md bg-slate-800/90 text-cyan-300 font-medium">Input & Siklus</span>
+                    <span id="active-tab-title" class="text-xs px-2 py-0.5 rounded-md bg-slate-800/90 text-cyan-300 font-medium">Dashboard & Produksi</span>
                   </div>
                   <div class="flex items-center gap-1.5 mt-0.5">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
@@ -208,10 +209,17 @@
               </div>
             </div>
 
-            <button id="header-install-btn" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-bold border border-cyan-500/30 transition">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4"/></svg>
-              <span>Instal</span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button id="quick-bom-btn" type="button" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition">
+                + BOM Material
+              </button>
+              <button id="quick-mo-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-bold transition">
+                + MO Datang
+              </button>
+              <button id="quick-report-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition">
+                Laporan Harian
+              </button>
+            </div>
           </div>
         </header>
 
@@ -220,20 +228,20 @@
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div class="bg-slate-900/80 backdrop-blur border border-blue-500/30 rounded-2xl p-4 shadow-lg shadow-blue-950/30">
               <div class="flex items-center justify-between">
-                <p class="text-xs font-medium text-slate-400">Total Model Aktif</p>
+                <p class="text-xs font-medium text-slate-400">Model & Jenis Material</p>
                 <span class="w-2 h-2 rounded-full bg-blue-400"></span>
               </div>
-              <p id="kpi-models" class="text-2xl font-extrabold text-white mt-1.5 tabular-nums">0</p>
-              <p class="text-[11px] text-slate-500 mt-0.5">Multi-line terdaftar</p>
+              <p class="text-2xl font-extrabold text-white mt-1.5 tabular-nums"><span id="kpi-models">0</span> <span class="text-xs font-normal text-slate-400">mdl /</span> <span id="kpi-mat-types" class="text-cyan-300">0</span> <span class="text-xs font-normal text-slate-400">mat</span></p>
+              <p class="text-[11px] text-slate-500 mt-0.5">BOM terdaftar per model</p>
             </div>
 
             <div class="bg-slate-900/80 backdrop-blur border border-cyan-500/25 rounded-2xl p-4 shadow-lg shadow-cyan-950/20">
               <div class="flex items-center justify-between">
-                <p class="text-xs font-medium text-slate-400">Total Stok Saat Ini</p>
+                <p class="text-xs font-medium text-slate-400">Total Stok Material</p>
                 <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
               </div>
-              <p class="text-2xl font-extrabold text-white mt-1.5 tabular-nums"><span id="kpi-stock">0</span> <span class="text-xs font-normal text-slate-400">unit</span></p>
-              <p class="text-[11px] text-slate-500 mt-0.5">Akumulasi stok berjalan</p>
+              <p class="text-2xl font-extrabold text-cyan-300 mt-1.5 tabular-nums"><span id="kpi-mat-stock">0</span> <span class="text-xs font-normal text-slate-400">pcs</span></p>
+              <p class="text-[11px] text-slate-500 mt-0.5">Sisa stok seluruh material</p>
             </div>
 
             <div class="bg-slate-900/80 backdrop-blur border border-emerald-500/35 rounded-2xl p-4 shadow-lg shadow-emerald-950/30">
@@ -242,157 +250,357 @@
                 <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
               </div>
               <p class="text-2xl font-extrabold text-emerald-400 mt-1.5 tabular-nums">+<span id="kpi-today-prod">0</span> <span class="text-xs font-normal text-emerald-300/70">unit</span></p>
-              <p class="text-[11px] text-slate-500 mt-0.5">Otomatis + override</p>
+              <p class="text-[11px] text-slate-500 mt-0.5">Otomatis potong BOM</p>
             </div>
 
-            <div class="bg-slate-900/80 backdrop-blur border border-slate-800 rounded-2xl p-4">
+            <div class="bg-slate-900/80 backdrop-blur border border-sky-500/30 rounded-2xl p-4">
               <div class="flex items-center justify-between">
-                <p class="text-xs font-medium text-slate-400">Total Log Terdata</p>
-                <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                <p class="text-xs font-medium text-slate-400">MO Datang Hari Ini</p>
+                <span class="w-2 h-2 rounded-full bg-sky-400"></span>
               </div>
-              <p id="kpi-logs" class="text-2xl font-extrabold text-white mt-1.5 tabular-nums">0</p>
-              <p class="text-[11px] text-slate-500 mt-0.5">Riwayat tersimpan</p>
+              <p class="text-2xl font-extrabold text-sky-300 mt-1.5 tabular-nums">+<span id="kpi-material-in">0</span> <span class="text-xs font-normal text-sky-300/70">pcs</span></p>
+              <p class="text-[11px] text-slate-500 mt-0.5">Pengambilan sesuai MO List</p>
             </div>
           </div>
 
-          <!-- Tab 1: Input & Siklus -->
+          <!-- Laman 1: Dashboard & Produksi -->
           <div id="tab-dashboard" class="tab-panel space-y-5">
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <!-- Daily Log -->
-              <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 class="text-base font-bold text-white flex items-center gap-2">
-                      <span class="w-2 h-5 rounded-full bg-gradient-to-b from-cyan-400 to-emerald-400"></span>
-                      <span>Input Log Harian</span>
-                    </h2>
-                    <p class="text-xs text-slate-400 mt-1">Produksi otomatis dihitung dari pergerakan stok & pengiriman.</p>
-                  </div>
-                  <span id="cycle-indicator" class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold shrink-0">
-                    Siklus #1
-                  </span>
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
+              <div class="flex items-start justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 class="text-base font-bold text-white flex items-center gap-2">
+                    <span class="w-2 h-5 rounded-full bg-gradient-to-b from-cyan-400 to-emerald-400"></span>
+                    <span>Input Log Harian & Pemotongan Material Otomatis</span>
+                  </h2>
+                  <p class="text-xs text-slate-400 mt-1">Setiap 1 hasil produksi otomatis mengurangi stok material milik model sesuai rasio penggunaan (1x / 2x).</p>
                 </div>
+                <span id="cycle-indicator" class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold shrink-0">
+                  Siklus #1
+                </span>
+              </div>
 
-                <form id="daily-log-form" class="space-y-3.5">
+              <form id="daily-log-form" class="space-y-3.5">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label class="block text-xs font-semibold text-slate-300 mb-1">Pilih Model</label>
                     <select id="log-model-select" required
                       class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400"></select>
                   </div>
-
-                  <div class="grid grid-cols-2 gap-3">
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal</label>
-                      <input id="log-date" type="date" required
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
-                    </div>
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Kemarin</label>
-                      <input id="log-prev-stock" type="number" min="0" value="0" required
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Hari Ini</label>
-                      <input id="log-today-stock" type="number" min="0" value="0" required
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
-                    </div>
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Shipped</label>
-                      <input id="log-shipped" type="number" min="0" value="0" required
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
-                    </div>
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Damaged</label>
-                      <input id="log-damaged" type="number" min="0" value="0" required
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
-                    </div>
-                  </div>
-
-                  <!-- Neon Emerald Feedback Box -->
-                  <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex-wrap">
-                    <div>
-                      <div class="flex items-center gap-1.5">
-                        <span class="text-xs font-semibold text-emerald-300">Estimasi Produksi:</span>
-                        <strong id="calc-production" class="text-lg font-extrabold text-emerald-400 font-mono tabular-nums">0</strong>
-                        <span class="text-xs text-emerald-300/80">unit</span>
-                      </div>
-                      <p class="text-[11px] text-emerald-200/70 mt-0.5">(Stok Hari Ini + Shipped + Damaged − Stok Kemarin)</p>
-                    </div>
-                    <button type="submit" class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
-                      Simpan Log
-                    </button>
-                  </div>
-                </form>
-              </div>
-
-              <!-- Add Model -->
-              <div class="space-y-4">
-                <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
                   <div>
-                    <h2 class="text-base font-bold text-white flex items-center gap-2">
-                      <span class="w-2 h-5 rounded-full bg-gradient-to-b from-blue-500 to-cyan-400"></span>
-                      <span>Tambah Model Baru</span>
-                    </h2>
-                    <p class="text-xs text-slate-400 mt-1">Daftarkan model produk dan stok awal siklus berjalan.</p>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal Produksi</label>
+                    <input id="log-date" type="date" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
                   </div>
-                  <form id="add-model-form" class="space-y-3">
-                    <div>
-                      <label class="block text-xs font-semibold text-slate-300 mb-1">Nama Model</label>
-                      <input id="new-model-name" type="text" placeholder="Contoh: Model A-101" required
-                        class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                      <div>
-                        <label class="block text-xs font-semibold text-slate-300 mb-1">Line / Kategori</label>
-                        <input id="new-model-line" type="text" placeholder="Contoh: Line 1"
-                          class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
-                      </div>
-                      <div>
-                        <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Awal (Kemarin)</label>
-                        <input id="new-model-stock" type="number" min="0" value="0" required
-                          class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
-                      </div>
-                    </div>
-                    <button type="submit" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs font-bold transition">
-                      + Tambah Model
-                    </button>
-                  </form>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Barang Jadi Kemarin</label>
+                    <input id="log-prev-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
+                  </div>
                 </div>
-              </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Barang Jadi Hari Ini</label>
+                    <input id="log-today-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Shipped (Kirim)</label>
+                    <input id="log-shipped" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Damaged (Rusak)</label>
+                    <input id="log-damaged" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
+                  </div>
+                </div>
+
+                <!-- Simulasi Pemotongan BOM Material Real-Time -->
+                <div class="p-3.5 rounded-xl bg-slate-950/90 border border-indigo-500/30 space-y-2">
+                  <div class="flex items-center justify-between flex-wrap gap-2">
+                    <span class="text-xs font-bold text-indigo-300">Simulasi Pemakaian Material (BOM Model Terpilih):</span>
+                    <button id="dash-to-bom-btn" type="button" class="text-[11px] text-cyan-300 hover:underline font-semibold">
+                      + Atur Material Model Ini
+                    </button>
+                  </div>
+                  <div id="bom-deduction-preview" class="text-xs text-slate-300 space-y-1"></div>
+                </div>
+
+                <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex-wrap">
+                  <div>
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-xs font-semibold text-emerald-300">Hasil Produksi:</span>
+                      <strong id="calc-production" class="text-lg font-extrabold text-emerald-400 font-mono tabular-nums">0</strong>
+                      <span class="text-xs text-emerald-300/80">unit</span>
+                    </div>
+                    <p class="text-[11px] text-emerald-200/70 mt-0.5">(Stok Hari Ini + Shipped + Damaged − Stok Kemarin)</p>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button id="dash-to-report-btn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition">
+                      Buka Laporan Harian
+                    </button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
+                      Simpan & Potong Material
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
 
-            <!-- Models & Cycle Progress Cards -->
+            <!-- Kartu Ringkasan Stok Material per Model -->
             <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <div>
-                  <h2 class="text-base font-bold text-white">Model & Siklus Berjalan</h2>
-                  <p class="text-xs text-slate-400 mt-0.5">Mulai siklus baru dari 0 kapan saja tanpa menghapus riwayat transaksi lama.</p>
+                  <h2 class="text-base font-bold text-white">Model, Stok Jadi & Sisa Material BOM</h2>
+                  <p class="text-xs text-slate-400 mt-0.5">Menampilkan stok barang jadi sekaligus sisa stok setiap kode material milik masing-masing model.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button id="jump-mo-btn" type="button" class="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-bold transition">
+                    + Input MO List
+                  </button>
+                  <button id="jump-add-model-btn" type="button" class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-bold transition">
+                    + Tambah Model
+                  </button>
                 </div>
               </div>
-              <div id="models-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+              <div id="models-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
             </div>
           </div>
 
-          <!-- Tab 2: Laporan Grup -->
+          <!-- Laman 2: Master Material (BOM per Model: Nama, Kode, Model, Rasio 1 atau 2) -->
+          <div id="tab-materials" class="tab-panel hidden space-y-5">
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 class="text-base font-bold text-white flex items-center gap-2">
+                  <span class="w-2 h-5 rounded-full bg-gradient-to-b from-indigo-400 to-cyan-400"></span>
+                  <span>Master Material & Kebutuhan per Model (BOM)</span>
+                </h2>
+                <p class="text-xs text-slate-400 mt-1">Satu model dapat memiliki beberapa jenis material. Tentukan <strong>Nama Material</strong>, <strong>Kode Material</strong>, <strong>Model</strong>, dan <strong>Pemakaian per 1 Produksi (1 atau 2 pcs)</strong>.</p>
+              </div>
+
+              <form id="bom-material-form" class="space-y-4 max-w-4xl">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Untuk Model</label>
+                    <select id="bom-model-select" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-indigo-400"></select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-indigo-300 mb-1">Kode Material</label>
+                    <input id="bom-mat-code" type="text" placeholder="Contoh: MAT-GL-01" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-indigo-500/40 text-sm text-white font-mono uppercase focus:outline-none focus:border-indigo-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Nama Material</label>
+                    <input id="bom-mat-name" type="text" placeholder="Contoh: Pintu Kaca / Engsel" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-indigo-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-amber-300 mb-1">Pemakaian / 1 Produksi</label>
+                    <select id="bom-usage-qty" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-amber-500/40 text-sm text-amber-200 font-bold focus:outline-none focus:border-amber-400">
+                      <option value="1">1 pcs per 1 produksi</option>
+                      <option value="2">2 pcs per 1 produksi</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Awal Material</label>
+                    <input id="bom-initial-stock" type="number" min="0" value="0" required
+                      class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-indigo-400" />
+                  </div>
+                </div>
+
+                <button type="submit" class="py-2.5 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition">
+                  + Tambah Material ke Model
+                </button>
+              </form>
+            </div>
+
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h3 class="text-sm font-bold text-white">Daftar Material Terdaftar per Model</h3>
+                <input id="bom-search" type="search" placeholder="Cari kode, nama material, atau model..."
+                  class="w-full sm:w-64 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-400" />
+              </div>
+              <div class="overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead class="bg-slate-950 text-slate-400">
+                    <tr>
+                      <th class="py-3 px-3">Model</th>
+                      <th class="py-3 px-3">Kode Material</th>
+                      <th class="py-3 px-3">Nama Material</th>
+                      <th class="py-3 px-3">Rasio Pakai</th>
+                      <th class="py-3 px-3">Sisa Stok Material</th>
+                      <th class="py-3 px-3">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bom-materials-tbody" class="divide-y divide-slate-800/80"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Laman 3: MO List / Material Datang (Kiriman Atasan per Tanggal) -->
+          <div id="tab-mo-list" class="tab-panel hidden space-y-5">
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 class="text-base font-bold text-white flex items-center gap-2">
+                  <span class="w-2 h-5 rounded-full bg-gradient-to-b from-sky-400 to-cyan-400"></span>
+                  <span>Input MO List — Pengambilan / Material Datang per Tanggal</span>
+                </h2>
+                <p class="text-xs text-slate-400 mt-1">Catat daftar MO dari kiriman atasan per tanggal. Stok kode material yang dipilih otomatis bertambah dan tercatat di Laporan Harian.</p>
+              </div>
+
+              <form id="mo-in-form" class="space-y-4 max-w-4xl">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal MO / Datang</label>
+                    <input id="mo-date" type="date" required
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-sky-300 mb-1">Nomor MO (dari Atasan)</label>
+                    <input id="mo-number" type="text" placeholder="Contoh: MO-20261210-01" required
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-sky-500/40 text-sm text-white font-mono uppercase focus:outline-none focus:border-sky-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Filter Model</label>
+                    <select id="mo-model-filter"
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-400"></select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-indigo-300 mb-1">Pilih Material (Kode · Nama)</label>
+                    <select id="mo-material-select" required
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-indigo-500/40 text-sm text-white focus:outline-none focus:border-sky-400"></select>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-sky-300 mb-1">Jumlah Pengambilan / Datang (pcs)</label>
+                    <input id="mo-qty" type="number" min="1" placeholder="Contoh: 100" required
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-sky-500/40 text-sm text-sky-200 font-mono focus:outline-none focus:border-sky-400" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Keterangan / Catatan Kiriman Atasan</label>
+                    <input id="mo-note" type="text" placeholder="Contoh: Pengambilan gudang utama shift 1"
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-400" />
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-3 flex-wrap">
+                  <button type="submit" class="py-2.5 px-5 rounded-xl bg-gradient-to-r from-sky-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-sky-600/20 transition">
+                    + Simpan MO & Tambah Stok Material
+                  </button>
+                  <button id="mo-to-report-btn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition">
+                    Lihat di Laporan Harian →
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h3 class="text-sm font-bold text-white">Daftar MO List & Penerimaan Material per Tanggal</h3>
+                <input id="mo-filter-date" type="date"
+                  class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-sky-400" />
+              </div>
+              <div class="overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead class="bg-slate-950 text-slate-400">
+                    <tr>
+                      <th class="py-3 px-3">Tanggal</th>
+                      <th class="py-3 px-3">Nomor MO</th>
+                      <th class="py-3 px-3">Model</th>
+                      <th class="py-3 px-3">Kode Material</th>
+                      <th class="py-3 px-3">Nama Material</th>
+                      <th class="py-3 px-3">Jumlah Datang</th>
+                      <th class="py-3 px-3">Catatan</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mo-tbody" class="divide-y divide-slate-800/80"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Laman 4: Tambah Model -->
+          <div id="tab-add-model" class="tab-panel hidden space-y-5">
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 class="text-base font-bold text-white flex items-center gap-2">
+                  <span class="w-2 h-5 rounded-full bg-gradient-to-b from-blue-500 to-cyan-400"></span>
+                  <span>Tambah Model Baru</span>
+                </h2>
+                <p class="text-xs text-slate-400 mt-1">Daftarkan model baru lalu tambahkan komponen materialnya (1x / 2x) di menu Master Material (BOM).</p>
+              </div>
+
+              <form id="add-model-form" class="space-y-4 max-w-2xl">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-300 mb-1">Nama Model</label>
+                  <input id="new-model-name" type="text" placeholder="Contoh: Model A-101 atau Pintu Glass 2P" required
+                    class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Line / Kategori</label>
+                    <input id="new-model-line" type="text" placeholder="Contoh: Line 1 / Pre Assembly"
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Stok Awal Barang Jadi</label>
+                    <input id="new-model-stock" type="number" min="0" value="0" required
+                      class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-cyan-400" />
+                  </div>
+                </div>
+                <button type="submit" class="py-2.5 px-5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
+                  + Simpan Model Baru
+                </button>
+              </form>
+            </div>
+
+            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-3">
+              <h3 class="text-sm font-bold text-white">Daftar Model Terdaftar</h3>
+              <div class="overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead class="bg-slate-950 text-slate-400">
+                    <tr>
+                      <th class="py-3 px-3">Nama Model</th>
+                      <th class="py-3 px-3">Line / Kategori</th>
+                      <th class="py-3 px-3">Siklus</th>
+                      <th class="py-3 px-3">Jumlah Material BOM</th>
+                      <th class="py-3 px-3">Stok Barang Jadi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="registered-models-tbody" class="divide-y divide-slate-800/80"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Laman 5: Laporan Harian -->
           <div id="tab-report" class="tab-panel hidden">
             <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h2 class="text-base font-bold text-white">Laporan Produksi & Stok (ID & 中文)</h2>
-                  <p class="text-xs text-slate-400 mt-0.5">Sesuaikan angka manual khusus laporan grup tanpa mengubah data log asli.</p>
+                  <h2 class="text-base font-bold text-white">Laporan Harian Produksi, MO Material Datang & Pemakaian BOM (ID & 中文)</h2>
+                  <p class="text-xs text-slate-400 mt-0.5">Rekap otomatis hasil produksi, MO List material datang per tanggal, rincian pemakaian material (1x/2x), dan sisa stok material.</p>
                 </div>
-                <button id="copy-report-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-                  <span>Copy Laporan</span>
-                </button>
+                <div class="flex items-center gap-2">
+                  <button id="report-to-mo-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-bold border border-sky-500/30 transition">
+                    + Input MO Datang
+                  </button>
+                  <button id="copy-report-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 text-white text-xs font-bold shadow-md shadow-cyan-600/20 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                    <span>Copy Laporan</span>
+                  </button>
+                </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal Laporan</label>
+                  <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal Laporan Harian</label>
                   <input id="report-date" type="date"
                     class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
                 </div>
@@ -413,20 +621,20 @@
                 </div>
               </div>
 
-              <textarea id="report-output" rows="13" readonly
+              <textarea id="report-output" rows="18" readonly
                 class="w-full p-4 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-200 leading-relaxed focus:outline-none"></textarea>
             </div>
           </div>
 
-          <!-- Tab 3: Riwayat -->
+          <!-- Laman 6: Riwayat Transaksi -->
           <div id="tab-history" class="tab-panel hidden">
             <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
               <div class="flex items-center justify-between gap-3 flex-wrap">
                 <div>
-                  <h2 class="text-base font-bold text-white">Riwayat Transaksi</h2>
-                  <p class="text-xs text-slate-400 mt-0.5">Filter cepat berdasarkan nama model, tanggal, atau nomor siklus.</p>
+                  <h2 class="text-base font-bold text-white">Riwayat Transaksi Produksi & Pemotongan Material</h2>
+                  <p class="text-xs text-slate-400 mt-0.5">Menampilkan hasil produksi beserta rincian material yang terpotong otomatis.</p>
                 </div>
-                <input id="history-search" type="search" placeholder="Cari model, tanggal, siklus..."
+                <input id="history-search" type="search" placeholder="Cari model, tanggal, kode material..."
                   class="w-full sm:w-64 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-400" />
               </div>
 
@@ -442,7 +650,7 @@
                       <th class="py-3 px-3">Shipped</th>
                       <th class="py-3 px-3">Damaged</th>
                       <th class="py-3 px-3">Produksi</th>
-                      <th class="py-3 px-3">Override</th>
+                      <th class="py-3 px-3">Material Terpakai (BOM)</th>
                     </tr>
                   </thead>
                   <tbody id="history-tbody" class="divide-y divide-slate-800/80"></tbody>
@@ -451,25 +659,35 @@
             </div>
           </div>
 
-          <!-- Tab 4: Akun & Peran -->
-          <div id="tab-users" class="tab-panel hidden">
+          <!-- Laman 7: Akun & Peran -->
+          <div id="tab-users" class="tab-panel hidden space-y-4">
             <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
-              <div>
-                <h2 class="text-base font-bold text-white">Akun & Peran (Multi-User)</h2>
-                <p class="text-xs text-slate-400 mt-0.5">Data tersimpan aman di Cloud Singkron berdasarkan ID pengguna.</p>
-              </div>
-
-              <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 text-sm flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-start justify-between gap-3 flex-wrap">
                 <div>
-                  <span class="text-xs text-slate-400 block">Status Akses</span>
-                  <strong id="active-user-info" class="text-white">Peran: Admin / Operator</strong>
+                  <h2 class="text-base font-bold text-white">Akun & Peran</h2>
+                  <p class="text-xs text-slate-400 mt-0.5">Identitas dan peran Anda sebagai Pemilik dikunci secara permanen agar tidak dapat diubah atau diturunkan.</p>
                 </div>
-                <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
-                  Cloud Singkron
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 text-xs font-bold">
+                  🔒 Peran Pemilik Permanen
                 </span>
               </div>
 
-              <div id="users-role-list" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+              <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border border-amber-500/35 space-y-3">
+                <div class="flex items-center justify-between gap-3 flex-wrap">
+                  <div class="flex items-center gap-3">
+                    <div class="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300 font-extrabold text-base">
+                      P
+                    </div>
+                    <div>
+                      <span class="text-[11px] uppercase tracking-wider text-amber-400 font-bold block">Akun Utama Pemilik</span>
+                      <strong id="owner-account-email" class="text-white text-sm sm:text-base font-bold">Pemilik Workspace</strong>
+                    </div>
+                  </div>
+                  <span class="text-xs px-3 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40 font-bold">
+                    Role: OWNER (Terkunci)
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </main>
@@ -477,6 +695,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=2.2.0"></script>
+  <script src="app.js?v=2.5.0"></script>
 </body>
 </html>
