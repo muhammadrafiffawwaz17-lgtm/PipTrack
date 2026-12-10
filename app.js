@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.7";
+const APP_VERSION = "2.7.8";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -711,36 +711,43 @@ function getMoAddedQtyForMaterial(moQty, usagePerUnit) {
   return baseQty * ratio;
 }
 
-function renderMoTargetPreview() {
-  const preview = document.getElementById("mo-target-materials-preview");
-  if (!preview) return;
-  const qty = Number(document.getElementById("mo-qty")?.value || 0);
-  const targets = getMoTargetMaterials();
+function renderMoTargetPreview() {}
 
-  if (!targets.length) {
-    preview.innerHTML = `<p class="text-amber-300">Belum ada material BOM terdaftar untuk model ini. Tambahkan dulu di menu <strong>Master Material (BOM)</strong>.</p>`;
-    return;
-  }
+function openThemedConfirm({ title = "Konfirmasi", message = "" }) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById("app-confirm-modal");
+    const titleEl = document.getElementById("app-confirm-title");
+    const msgEl = document.getElementById("app-confirm-message");
+    const okBtn = document.getElementById("app-confirm-ok");
+    const cancelBtn = document.getElementById("app-confirm-cancel");
 
-  const headerText =
-    targets.length > 1
-      ? `<p class="font-bold text-sky-300">Otomatis masuk ke seluruh ${targets.length} material terdaftar sesuai rasio pakai (1x / 2x):</p>`
-      : `<p class="font-bold text-sky-300">Material terpilih (otomatis dikali rasio pakai 1x / 2x):</p>`;
+    if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) {
+      resolve(window.confirm(message));
+      return;
+    }
 
-  const listHtml = targets
-    .map((b) => {
-      const ratio = Math.max(1, Number(b.usagePerUnit || 1));
-      const addedQty = getMoAddedQtyForMaterial(qty > 0 ? qty : 0, ratio);
-      const nextStock = Number(b.stock || 0) + addedQty;
-      const calcLabel = qty > 0 ? `${qty} × ${ratio} = +${addedQty} pcs` : `pakai ${ratio} pcs/unit`;
-      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0 gap-2 text-[11px]">
-        <span class="min-w-0 break-words"><strong class="font-mono text-indigo-300 break-all">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-amber-300 font-semibold">(${ratio}x)</span> <span class="text-slate-400">· ${escapeHtml(b.modelName)}</span></span>
-        <span class="font-mono shrink-0 text-emerald-300">${calcLabel} · Stok: ${Number(b.stock || 0)} → <strong>${nextStock} pcs</strong></span>
-      </div>`;
-    })
-    .join("");
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    modal.classList.remove("hidden");
 
-  preview.innerHTML = headerText + listHtml;
+    const cleanup = (result) => {
+      modal.classList.add("hidden");
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      resolve(result);
+    };
+
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(false);
+    };
+
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+  });
 }
 
 function renderMoMaterialDropdown() {
@@ -996,9 +1003,10 @@ function renderMoList() {
       const target = state.moList.find((item) => item.id === id);
       if (!target) return;
       const addedQty = Number(target.qty || 0);
-      const ok = confirm(
-        `Hapus MO "${target.moNumber}" untuk [${target.materialCode}] ${target.materialName} (+${addedQty} pcs)? Stok material akan dikurangi kembali ${addedQty} pcs.`
-      );
+      const ok = await openThemedConfirm({
+        title: `Hapus MO ${target.moNumber}?`,
+        message: `Material [${target.materialCode}] ${target.materialName} (+${addedQty} pcs) akan dihapus dan stok material akan dikurangi kembali ${addedQty} pcs.`
+      });
       if (!ok) return;
 
       const linkedBom = state.bomMaterials.find(
