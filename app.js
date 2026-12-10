@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.3";
+const APP_VERSION = "2.7.4";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1069,7 +1069,7 @@ function checkBackgroundReleaseOnce() {
 
 function cleanMaterialTextNoParens(text) {
   let s = String(text || "").replace(/\s+/g, " ").trim();
-  // Remove complete parenthesized segments across newlines/spaces, e.g. (后柜口/蓝色 PVC,后部-300C)
+  // Remove complete parenthesized segments across newlines/spaces
   s = s.replace(/\([^)]*\)/g, " ").replace(/（[^）]*）/g, " ");
   // Remove any unclosed opening parenthesis to end of string
   s = s.replace(/[\(（][^\)）]*$/g, " ");
@@ -1079,15 +1079,31 @@ function cleanMaterialTextNoParens(text) {
   s = s.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g, " ");
   // Remove stray symbols/punctuation like %%, @, #, $, *, ~, ^, =, <, >, «, », |
   s = s.replace(/[()（）\[\]{}<>«»|~^=—–_%@#$*\\/]+/g, " ");
+
+  // Fix common OCR typos in material names
+  s = s
+    .replace(/\bBxtruder\b/gi, "Extruder")
+    .replace(/\bExtruaer\b/gi, "Extruder")
+    .replace(/\bPaner\b/gi, "Panel")
+    .replace(/\bPame[li]\b/gi, "Panel")
+    .replace(/\bFR[a-z0-9]{1,3}\b/gi, "Frame")
+    .replace(/\b(?:mis|wth|wit)\s*,\s*(?=Blue\b|Black\b|White\b|Red\b|Grey\b|Gray\b)/gi, "With ")
+    .replace(/^BER\s+(?=Rear\s+Extruder)/i, "");
+
   return s.replace(/\s{2,}/g, " ").trim();
+}
+
+function normalizeMaterialCode(rawCode) {
+  let c = String(rawCode || "").replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
+  // In Hiron material codes ending in ...200B01, OCR sometimes reads B01 as 801
+  c = c.replace(/(200)801$/, "$1B01");
+  return c;
 }
 
 function isValidMaterialCode(code) {
   const c = String(code || "").trim().toUpperCase();
   if (!c || c.length < 8) return false;
-  // Reject label words mistakenly parsed as code (e.g. MATERIAL.RHE, KODE, NAMA)
   if (/^(?:MATERIAL|KODE|NAMA|SPEC|SPESIFIKASI|SATUAN|WARNA|BATCH|PMSK|HIRON)/i.test(c)) return false;
-  // Must contain at least 6 digits (real Hiron codes like YCL.6.36100430570200B01 or numeric part codes)
   const digitCount = (c.match(/\d/g) || []).length;
   return digitCount >= 6;
 }
@@ -1098,7 +1114,6 @@ function isLikelyOcrNoise(str) {
   if (/^(.)\1{2,}$/i.test(s)) return true;
   if (/[=<>«»|~^%@#$*]/.test(s)) return true;
   const tokens = s.split(/\s+/);
-  // Reject strings with many 1-2 letter fragments like "STE 2 Coe Ta Bh"
   const meaningfulWords = tokens.filter((t) => t.replace(/[^a-zA-Z]/g, "").length >= 4);
   if (meaningfulWords.length === 0) return true;
   const shortTokens = tokens.filter((t) => t.length <= 2);
@@ -1129,10 +1144,9 @@ function parseMaterialCardText(rawText) {
   let spec = "";
   let qtyFromCard = "";
 
-  // 1. Kode Material: strict pattern YCL.x.xxxxxxxxx (digits/uppercase suffix)
   const yclMatch = cleanText.match(/YCL\.?\s*\d+\.?\s*[0-9A-Z]{8,25}/i);
   if (yclMatch) {
-    const candidateCode = yclMatch[0].replace(/\s+/g, "").replace(/\.+/g, ".").toUpperCase();
+    const candidateCode = normalizeMaterialCode(yclMatch[0]);
     if (isValidMaterialCode(candidateCode)) {
       code = candidateCode;
     }
@@ -1140,14 +1154,13 @@ function parseMaterialCardText(rawText) {
   if (!code) {
     const codeLineMatch = cleanText.match(/(?:Kode\s*Material|物料编码)[.:：\s]*([A-Z0-9.\s-]{8,40})/i);
     if (codeLineMatch && codeLineMatch[1]) {
-      const candidateCode = codeLineMatch[1].split("\n")[0].replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
+      const candidateCode = normalizeMaterialCode(codeLineMatch[1].split("\n")[0]);
       if (isValidMaterialCode(candidateCode)) {
         code = candidateCode;
       }
     }
   }
 
-  // 2. Nama Material (bisa Bahasa Indonesia maupun Bahasa Inggris, buang dalam kurung & Mandarin)
   const stopFieldRegex = /^(?:Pmsk|Pemasok|Supplier|Spec|Spesifikasi|Satuan|Warna|Color|Isi\s*Kemasan|Batch|Tgl|Tanggal|Kode\s*Material|Kartu\s*Informasi|Hiron|供应商|规格|单位|颜色|包装数量|批次|失效日期)\b/i;
 
   for (let i = 0; i < lines.length; i++) {
@@ -1172,7 +1185,6 @@ function parseMaterialCardText(rawText) {
     }
   }
 
-  // Fallback jika label "Nama Material" terpotong OCR: cari baris nama produk utuh (2+ kata >=4 huruf)
   if (!name) {
     for (const line of lines) {
       if (stopFieldRegex.test(line)) continue;
@@ -1187,7 +1199,6 @@ function parseMaterialCardText(rawText) {
     }
   }
 
-  // 3. Spesifikasi Material (Spec. 规格: SD-200A atau format lain)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/(?:\bSpec\b|Spesifikasi|规格)/i.test(line)) {
@@ -1259,14 +1270,12 @@ function buildRotatedCanvas(img, angleDeg = 0, maxSide = 1600, mode = "adaptive"
     const meanLuma = sum / Math.max(1, totalPixels);
 
     if (mode === "binary") {
-      // Otsu-like dynamic threshold centered around local brightness for crisp black text on white card
       const thresh = Math.max(85, Math.min(195, meanLuma * 0.92));
       for (let p = 0, i = 0; p < totalPixels; p++, i += 4) {
         const v = grayBuf[p] < thresh ? 0 : 255;
         d[i] = d[i + 1] = d[i + 2] = v;
       }
     } else {
-      // Gentle grayscale normalization without blowing out thin fonts
       const contrast = 1.25;
       const intercept = 128 * (1 - contrast);
       for (let p = 0, i = 0; p < totalPixels; p++, i += 4) {
@@ -1328,7 +1337,6 @@ async function handleMaterialCardImage(file) {
 
     const rawCanvas = buildRotatedCanvas(img, 0, 1600, "none");
 
-    // 1. Instant QR scan (~5ms)
     let qrText = "";
     if (window.jsQR) {
       const ctx = rawCanvas.getContext("2d");
@@ -1350,7 +1358,6 @@ async function handleMaterialCardImage(file) {
           statusEl.textContent = `Membaca kartu material (orientasi ${angle}°)...`;
         }
 
-        // First pass: clean grayscale normalization
         const grayCanvas = buildRotatedCanvas(img, angle, 1600, "gray");
         const ocrGray = await runOcrWithTimeout(grayCanvas, 9500, (pct) => {
           if (statusEl && idx === 0) {
@@ -1365,7 +1372,6 @@ async function handleMaterialCardImage(file) {
           bestParsed = candGray;
         }
 
-        // Second pass on same angle if code or name is still missing: dynamic binarization
         if (!bestParsed.code || !bestParsed.name) {
           const binCanvas = buildRotatedCanvas(img, angle, 1600, "binary");
           const ocrBin = await runOcrWithTimeout(binCanvas, 9500);
@@ -1386,7 +1392,6 @@ async function handleMaterialCardImage(file) {
 
     URL.revokeObjectURL(objectUrl);
 
-    // Never leave garbage in the fields—only fill verified values, clear if uncertain
     document.getElementById("bom-mat-code").value = bestParsed.code || "";
     document.getElementById("bom-mat-name").value = bestParsed.name || "";
     document.getElementById("bom-mat-spec").value = bestParsed.spec || "";
