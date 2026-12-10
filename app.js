@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.5";
+const APP_VERSION = "2.6.6";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1030,7 +1030,7 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Pembaca Kartu Material Lebih Cepat:</strong> Kompresi gambar otomatis (760px), worker OCR tersimpan di memori, dan batas waktu maksimal 12 detik agar tidak pernah berlarut-larut.</li>
+      <li><strong>Pembaca Kartu Material Lebih Cepat:</strong> Kompresi gambar otomatis (640px), worker OCR tersimpan di memori, dan batas waktu maksimal 7 detik agar tidak pernah berlarut-larut.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1061,44 +1061,75 @@ function parseMaterialCardText(rawText) {
   let spec = "";
   let qtyFromCard = "";
 
-  // Extract Kode Material (e.g., YCL. 6. 361000430570300B01 or YCL.6.361000430570300B01)
-  const codeMatch = cleanText.match(/(?:Kode\s*Material|物料编码)[:\s]*([A-Z0-9.\s-]{6,40})/i);
+  // 1. Kode Material
+  const codeMatch = cleanText.match(/(?:Kode\s*Material|Kode|物料编码|编码)[:\s]*([A-Z0-9.\s-]{6,45})/i);
   if (codeMatch && codeMatch[1]) {
     code = codeMatch[1].replace(/\s+/g, "").replace(/\.+/g, ".").replace(/^\.|\.$/g, "").toUpperCase();
   }
   if (!code) {
-    const fallbackCode = cleanText.match(/YCL\.?\s*\d+\.?\s*[A-Z0-9]{8,}/i);
+    const fallbackCode = cleanText.match(/YCL\.?\s*\d+\.?\s*[A-Z0-9]{6,}/i);
     if (fallbackCode) {
       code = fallbackCode[0].replace(/\s+/g, "").toUpperCase();
     }
   }
 
-  // Extract Nama Material (strip Chinese characters & parenthetical Chinese)
-  const nameMatch = cleanText.match(/(?:Nama\s*Material|物料名称)[:\s]*([^\n]+)/i);
-  if (nameMatch && nameMatch[1]) {
-    name = stripChineseChars(nameMatch[1]);
-  }
-  if (!name) {
-    for (let i = 0; i < lines.length; i++) {
-      if (/nama\s*material|物料名称/i.test(lines[i])) {
-        const afterColon = lines[i].split(/[:：]/)[1] || lines[i + 1] || "";
-        const cleaned = stripChineseChars(afterColon);
-        if (cleaned) {
-          name = cleaned;
-          break;
-        }
+  // 2. Nama Material (fuzzy match for OCR typos like "Nama Mat", "Material", "Nama")
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/(nama\s*mat|nama\s*barang|material\s*name|物料名称|名称)/i.test(line)) {
+      const parts = line.split(/[:：=]/);
+      let candidate = parts.length > 1 ? parts.slice(1).join(":") : "";
+      if (!stripChineseChars(candidate) && lines[i + 1]) {
+        candidate = lines[i + 1];
+      }
+      const cleaned = stripChineseChars(candidate).replace(/^(?:kode|spec|qty|jumlah).*$/i, "").trim();
+      if (cleaned && cleaned.length >= 2 && !/^(kode|spec|spesifikasi)/i.test(cleaned)) {
+        name = cleaned;
+        break;
       }
     }
   }
 
-  // Extract Spec (e.g., SD-200A)
-  const specMatch = cleanText.match(/(?:Spec\.?|规格)[:\s]*([A-Z0-9._-]+)/i);
-  if (specMatch && specMatch[1]) {
-    spec = stripChineseChars(specMatch[1]).toUpperCase();
+  // Fallback for Nama Material: pick non-code, non-spec descriptive line
+  if (!name) {
+    for (const line of lines) {
+      if (/^(kode|spec|spesifikasi|tanggal|date|mo|qty|jumlah|kemasan|model)/i.test(line)) continue;
+      if (/YCL\.?\s*\d+/i.test(line)) continue;
+      const cleaned = stripChineseChars(line).trim();
+      if (cleaned && /[a-zA-Z]{3,}/.test(cleaned) && cleaned.length <= 60) {
+        name = cleaned;
+        break;
+      }
+    }
   }
 
-  // Optional: Isi Kemasan / Satuan pcs if present
-  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|包装数量)[:\s]*(\d+)/i);
+  // 3. Spesifikasi Material (fuzzy match for "Spec", "Spesifikasi", "Ukuran", "Model", "规格")
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/(spec|spesifikasi|ukuran|dimensi|tipe|type|规格|型号)/i.test(line)) {
+      const parts = line.split(/[:：=]/);
+      let candidate = parts.length > 1 ? parts.slice(1).join(":") : "";
+      if (!stripChineseChars(candidate) && lines[i + 1]) {
+        candidate = lines[i + 1];
+      }
+      const cleaned = stripChineseChars(candidate).trim();
+      if (cleaned && cleaned.length >= 2) {
+        spec = cleaned;
+        break;
+      }
+    }
+  }
+
+  // Fallback for Spec: detect common dimension/model patterns like 60x120, 4mm, SD-200A
+  if (!spec) {
+    const dimMatch = cleanText.match(/\b(?:\d+\s*[xX*]\s*\d+(?:\s*[xX*]\s*\d+)?|\d+(?:\.\d+)?\s*mm|SD-?[A-Z0-9]+)\b/i);
+    if (dimMatch && dimMatch[0]) {
+      spec = dimMatch[0].trim();
+    }
+  }
+
+  // Optional qty
+  const qtyMatch = cleanText.match(/(?:Isi\s*Kemasan|Qty|Jumlah|包装数量)[:\s]*(\d+)/i);
   if (qtyMatch && qtyMatch[1]) {
     qtyFromCard = qtyMatch[1];
   }
@@ -1166,7 +1197,7 @@ async function handleMaterialCardImage(file) {
       im.src = objectUrl;
     });
 
-    const compactCanvas = buildCompactCardCanvas(img, 760);
+    const compactCanvas = buildCompactCardCanvas(img, 640);
     URL.revokeObjectURL(objectUrl);
 
     // 1. Instant QR scan (~5ms)
@@ -1186,7 +1217,7 @@ async function handleMaterialCardImage(file) {
       });
       if (worker) {
         const ocrPromise = worker.recognize(compactCanvas).then((r) => (r && r.data && r.data.text) || "");
-        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(""), 12000));
+        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(""), 7000));
         ocrText = await Promise.race([ocrPromise, timeoutPromise]);
       }
     }
