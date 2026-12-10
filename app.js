@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.8.1";
+const APP_VERSION = "2.9.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -60,16 +60,43 @@ function enforceImmutableOwnerRole() {
 
 let pendingServiceWorker = null;
 
+function compareSemver(a, b) {
+  const pa = String(a || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+function hideUpdateAvailableBanner() {
+  const banner = document.getElementById("update-available-banner");
+  if (banner) banner.classList.add("hidden");
+}
+
 function showUpdateAvailableBanner(remoteVersionText) {
   const banner = document.getElementById("update-available-banner");
   if (!banner) return;
-  if (remoteVersionText) {
-    document.getElementById("update-avail-title").textContent = `Pembaruan Tersedia (${remoteVersionText})`;
+  if (remoteVersionText && compareSemver(remoteVersionText, APP_VERSION) <= 0) {
+    hideUpdateAvailableBanner();
+    return;
+  }
+  const titleEl = document.getElementById("update-avail-title");
+  if (titleEl) {
+    titleEl.textContent = remoteVersionText
+      ? `Pembaruan Tersedia (v${String(remoteVersionText).replace(/^v/i, "")})`
+      : "Pembaruan Tersedia (Versi Baru Siap)";
   }
   banner.classList.remove("hidden");
 }
 
 async function setupAutoCacheAndSW() {
+  // Always hide update banner on boot; only show if remote manifest version > APP_VERSION
+  hideUpdateAvailableBanner();
   try {
     const savedVersion = localStorage.getItem(VERSION_KEY);
     if (savedVersion !== APP_VERSION) {
@@ -87,7 +114,7 @@ async function setupAutoCacheAndSW() {
 
       if (reg.waiting) {
         pendingServiceWorker = reg.waiting;
-        showUpdateAvailableBanner("Versi Baru Siap");
+        checkForAppUpdate(false);
       }
 
       reg.addEventListener("updatefound", () => {
@@ -96,13 +123,16 @@ async function setupAutoCacheAndSW() {
         newWorker.addEventListener("statechange", () => {
           if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
             pendingServiceWorker = newWorker;
-            showUpdateAvailableBanner("Versi Baru Siap");
+            checkForAppUpdate(false);
           }
         });
       });
 
       reg.update().catch(() => {});
     }
+
+    // Check remote manifest quietly to see if a newer version exists
+    checkForAppUpdate(false);
   } catch (err) {
     console.warn("Cache/SW sync info:", err);
   }
@@ -119,9 +149,15 @@ async function checkForAppUpdate(manualClick = false) {
     if (res.ok) {
       const remoteManifest = await res.json();
       const remoteVer = String(remoteManifest.version || "").trim();
-      if (remoteVer && remoteVer !== APP_VERSION) {
-        await applyUpdateAndExitNotice();
+      if (remoteVer && compareSemver(remoteVer, APP_VERSION) > 0) {
+        if (manualClick) {
+          await applyUpdateAndExitNotice();
+        } else {
+          showUpdateAvailableBanner(remoteVer);
+        }
         return;
+      } else {
+        hideUpdateAvailableBanner();
       }
     }
 
@@ -1222,8 +1258,207 @@ function renderReport() {
     lines.push("------------------------------");
   }
 
-  lines.push(formatCompactReportTimestamp(dateVal));
+  const timestampStr = formatCompactReportTimestamp(dateVal);
+  lines.push(timestampStr);
   document.getElementById("report-output").value = lines.join("\n");
+
+  const reportBlocks = modelOrder.map((mInfo) => {
+    const mLogs = dayLogs.filter((l) => (l.modelId || l.modelName) === mInfo.key || l.modelName === mInfo.name);
+    const prodToday = mLogs.reduce((sum, l) => {
+      const v = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
+      return sum + v;
+    }, 0);
+    const produkJadi = mLogs.length ? Number(mLogs[0].todayStock ?? mInfo.stock ?? 0) : Number(mInfo.stock || 0);
+    const produkRusak = mLogs.reduce((sum, l) => sum + Number(l.damaged || 0), 0);
+    const produkDikirim = mLogs.reduce((sum, l) => sum + Number(l.shipped || 0), 0);
+    const targetMo = moTargetByModel.get(mInfo.key) || moTargetByModel.get(mInfo.name) || 0;
+    const totalDone = allProdByModel.get(mInfo.key) || allProdByModel.get(mInfo.name) || 0;
+    const belumJadi = targetMo > 0 ? Math.max(0, targetMo - totalDone) : 0;
+
+    return {
+      modelName: mInfo.name,
+      prodToday,
+      produkJadi,
+      belumJadi,
+      produkRusak,
+      produkDikirim
+    };
+  });
+
+  window.__latestReportImageData = {
+    blocks: reportBlocks,
+    timestampStr,
+    dateVal
+  };
+
+  renderReportImagePreview();
+}
+
+function buildReportCanvas(data) {
+  const blocks = (data && data.blocks && data.blocks.length)
+    ? data.blocks
+    : [{ modelName: "BELUM ADA MODEL", prodToday: 0, produkJadi: 0, belumJadi: 0, produkRusak: 0, produkDikirim: 0 }];
+  const timestampStr = (data && data.timestampStr) || formatCompactReportTimestamp(todayISO());
+
+  const dpr = 2;
+  const width = 920;
+  const padX = 16;
+  const tableW = width - padX * 2;
+  const colW = tableW / 5;
+
+  const headerH = 112;
+  const bannerH = 42;
+  const subHeaderH = 58;
+  const valueH = 44;
+  const gapAfterBlock = 24;
+  const blockTotalH = bannerH + subHeaderH + valueH;
+  const footerBoxH = 44;
+  const bottomPad = 18;
+
+  const height = headerH + blocks.length * (blockTotalH + gapAfterBlock) + footerBoxH + bottomPad;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  // Clean white background
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle light grid lines in background like spreadsheet
+  ctx.strokeStyle = "#e5e7eb";
+  ctx.lineWidth = 1;
+  for (let gx = padX; gx <= width - padX; gx += colW) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, height);
+    ctx.stroke();
+  }
+
+  // Title Header
+  ctx.fillStyle = "#111827";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "500 32px Inter, Arial, sans-serif";
+  ctx.fillText("LAPORAN PRODUKSI KABINET", width / 2, 38);
+  ctx.font = "500 30px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
+  ctx.fillText("橱柜生产报告", width / 2, 80);
+
+  const cols = [
+    { id: "Produksi", zh: "(今日产量)" },
+    { id: "Produk Jadi", zh: "(成品数量)" },
+    { id: "Belum Jadi", zh: "(未完成的产品)" },
+    { id: "Produk Rusak", zh: "(损坏的产品)" },
+    { id: "Produk Dikirim", zh: "(产品今天发货)" }
+  ];
+
+  let curY = headerH;
+
+  blocks.forEach((b) => {
+    // Orange model banner
+    ctx.fillStyle = "#ff9900";
+    ctx.fillRect(padX, curY, tableW, bannerH);
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(padX, curY, tableW, bannerH);
+
+    ctx.fillStyle = "#111827";
+    ctx.font = "500 22px Inter, Arial, sans-serif";
+    ctx.fillText(String(b.modelName || ""), width / 2, curY + bannerH / 2 + 1);
+
+    // Subheader row + Value row background
+    const subY = curY + bannerH;
+    const valY = subY + subHeaderH;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(padX, subY, tableW, subHeaderH + valueH);
+
+    const vals = [
+      b.prodToday,
+      b.produkJadi,
+      b.belumJadi,
+      Number(b.produkRusak) === 0 ? "0" : b.produkRusak,
+      b.produkDikirim
+    ];
+
+    for (let c = 0; c < 5; c++) {
+      const cx = padX + c * colW;
+      const centerX = cx + colW / 2;
+
+      // Subheader cell border
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(cx, subY, colW, subHeaderH);
+
+      ctx.fillStyle = "#111827";
+      ctx.font = "500 17.5px Inter, Arial, sans-serif";
+      ctx.fillText(cols[c].id, centerX, subY + 20);
+      ctx.font = "500 16.5px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
+      ctx.fillText(cols[c].zh, centerX, subY + 42);
+
+      // Value cell border
+      ctx.strokeRect(cx, valY, colW, valueH);
+      ctx.font = "500 21px Inter, Arial, sans-serif";
+      ctx.fillText(String(vals[c] ?? 0), centerX, valY + valueH / 2 + 1);
+    }
+
+    curY += blockTotalH + gapAfterBlock;
+  });
+
+  // Timestamp footer box
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(padX, curY, tableW, footerBoxH);
+  ctx.strokeStyle = "#111827";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(padX, curY, tableW, footerBoxH);
+
+  ctx.fillStyle = "#111827";
+  ctx.font = "500 22px Inter, Arial, sans-serif";
+  ctx.fillText(timestampStr, width / 2, curY + footerBoxH / 2 + 1);
+
+  return canvas;
+}
+
+function renderReportImagePreview() {
+  const imgEl = document.getElementById("report-image-preview");
+  if (!imgEl || !window.__latestReportImageData) return;
+  const canvas = buildReportCanvas(window.__latestReportImageData);
+  imgEl.src = canvas.toDataURL("image/png");
+}
+
+async function downloadReportAsImage(format = "jpg") {
+  const data = window.__latestReportImageData;
+  if (!data) return;
+  const canvas = buildReportCanvas(data);
+  const isPng = format === "png";
+  const mime = isPng ? "image/png" : "image/jpeg";
+  const ext = isPng ? "png" : "jpg";
+  const fileName = `Laporan_Produksi_Kabinet_${data.dateVal || todayISO()}.${ext}`;
+
+  await new Promise((resolve) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          resolve();
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showActionToast(`Gambar laporan (${ext.toUpperCase()}) berhasil diunduh ke Galeri!`);
+        resolve();
+      },
+      mime,
+      0.96
+    );
+  });
 }
 
 function renderAll() {
@@ -1283,10 +1518,11 @@ function checkBackgroundReleaseOnce() {
 
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
-    <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
+    <p class="font-semibold text-cyan-300">Fitur &amp; Perbaikan Terbaru:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Pembaca Kartu Material Semua Orientasi &amp; Format:</strong> Menguji orientasi 90°/270°/0°/180° penuh beserta kontras teks tinggi untuk kartu yang miring/vertikal seperti foto di atas.</li>
-      <li><strong>Ekstraksi Bersih Nama, Kode &amp; Spec:</strong> Otomatis membuang teks di dalam tanda kurung &amp; karakter Mandarin (mis. <em>Rear Extruder Frame With Blue PVC Rear Panel</em>) serta mengisi kolom <em>Spec</em>.</li>
+      <li><strong>Unduh Laporan Format Gambar (PNG &amp; JPG):</strong> Laporan Produksi Kabinet kini dapat diunduh langsung menjadi gambar tabel oranye-putih ke Galeri HP Anda.</li>
+      <li><strong>Pop-up Notifikasi Animasi:</strong> Setiap aksi simpan atau info penting tampil dengan pop-up animasi interaktif di tengah layar.</li>
+      <li><strong>Info Update Otomatis Hilang:</strong> Banner pembaruan hanya muncul saat ada versi baru dan otomatis menghilang begitu aplikasi sudah diperbarui.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1471,38 +1707,73 @@ async function handleMaterialCardImage(file) {
 
 
 let actionToastTimer = null;
+function hideActionToast() {
+  const toast = document.getElementById("action-success-toast");
+  const card = document.getElementById("action-toast-card");
+  if (!toast) return;
+  if (card) {
+    card.classList.remove("animate-pop-in");
+    card.classList.add("animate-pop-out");
+  }
+  setTimeout(() => {
+    toast.classList.add("hidden");
+    if (card) {
+      card.classList.remove("animate-pop-out");
+      card.classList.add("animate-pop-in");
+    }
+  }, 200);
+}
+
 function showActionToast(message, tone = "success") {
   const toast = document.getElementById("action-success-toast");
+  const card = document.getElementById("action-toast-card");
+  const ring = document.getElementById("action-toast-ring");
   const iconEl = document.getElementById("action-success-toast-icon");
+  const titleEl = document.getElementById("action-toast-title");
   const textEl = document.getElementById("action-success-toast-text");
   if (!toast || !textEl) return;
 
   textEl.textContent = message;
+
   if (tone === "warning") {
-    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-amber-400/60 text-amber-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-amber-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-full bg-amber-400/25 animate-ring-pulse";
+    if (titleEl) titleEl.textContent = "Perhatian!";
     if (iconEl) {
-      iconEl.className = "w-5 h-5 rounded-full bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shrink-0";
-      iconEl.textContent = "!";
+      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white shadow-lg shadow-amber-500/30";
+      iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>`;
     }
   } else if (tone === "info") {
-    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-cyan-400/50 text-cyan-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-cyan-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-full bg-cyan-400/25 animate-ring-pulse";
+    if (titleEl) titleEl.textContent = "Informasi";
     if (iconEl) {
-      iconEl.className = "w-5 h-5 rounded-full bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0";
-      iconEl.textContent = "i";
+      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-cyan-500/30";
+      iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z"/></svg>`;
     }
   } else {
-    toast.className = "fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 border border-emerald-400/50 text-emerald-200 text-xs font-bold shadow-2xl backdrop-blur-md transition-all";
+    if (card) card.className = "w-full max-w-xs bg-slate-900/95 border border-emerald-400/60 rounded-3xl p-6 shadow-2xl text-center space-y-3.5 animate-pop-in";
+    if (ring) ring.className = "absolute inset-0 rounded-full bg-emerald-400/25 animate-ring-pulse";
+    if (titleEl) titleEl.textContent = "Berhasil!";
     if (iconEl) {
-      iconEl.className = "w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center text-emerald-300 shrink-0";
-      iconEl.textContent = "✓";
+      iconEl.className = "relative w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-emerald-500/30";
+      iconEl.innerHTML = `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path class="animate-check-draw" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
     }
   }
+
+  // Re-trigger pop animation cleanly
+  if (card) {
+    card.classList.remove("animate-pop-in", "animate-pop-out");
+    void card.offsetWidth;
+    card.classList.add("animate-pop-in");
+  }
+
   toast.classList.remove("hidden");
 
   if (actionToastTimer) clearTimeout(actionToastTimer);
   actionToastTimer = setTimeout(() => {
-    toast.classList.add("hidden");
-  }, 3800);
+    hideActionToast();
+  }, 2600);
 }
 
 function escapeHtml(str) {
@@ -1631,6 +1902,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
+  document.getElementById("updating-exit-modal")?.classList.add("hidden");
   const savedBootSession = getSavedSession();
   if (savedBootSession && savedBootSession.email) {
     isDemoMode = !!savedBootSession.isDemoMode;
@@ -2152,6 +2424,14 @@ document.addEventListener("DOMContentLoaded", () => {
     await persistDoc("piptrack_logs", logItem);
     renderAll();
   });
+
+  document.getElementById("action-toast-close-btn")?.addEventListener("click", hideActionToast);
+  document.getElementById("action-success-toast")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "action-success-toast") hideActionToast();
+  });
+
+  document.getElementById("download-report-png-btn")?.addEventListener("click", () => downloadReportAsImage("png"));
+  document.getElementById("download-report-jpg-btn")?.addEventListener("click", () => downloadReportAsImage("jpg"));
 
   document.getElementById("copy-report-btn").addEventListener("click", async () => {
     const txt = document.getElementById("report-output").value;
