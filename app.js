@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.7";
+const APP_VERSION = "2.6.8";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1051,8 +1051,7 @@ function stripChineseChars(text) {
 
 function isLikelyOcrNoise(str) {
   const s = String(str || "").trim();
-  if (!s || s.length < 3) return true;
-  // Single random 3-letter lowercase junk with no vowels or repeated chars like "rss", "zzz", "qwe"
+  if (!s || s.length < 2) return true;
   if (/^[a-z]{3}$/.test(s) && !/[aeiou]/i.test(s)) return true;
   if (/^(.)\1{2,}$/i.test(s)) return true;
   return false;
@@ -1207,17 +1206,22 @@ async function handleMaterialCardImage(file) {
       if (qr && qr.data) qrText = qr.data;
     }
 
-    // 2. Fast OCR with 12s timeout guard so it never hangs >1 minute
+    // 2. Fast OCR with 12s timeout guard
     let ocrText = "";
     if (window.Tesseract) {
-      const worker = await getFastOcrWorker((pct) => {
-        if (statusEl) statusEl.textContent = `Membaca teks cepat... ${pct}%`;
-      });
-      if (worker) {
-        const ocrPromise = worker.recognize(compactCanvas).then((r) => (r && r.data && r.data.text) || "");
-        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(""), 7000));
-        ocrText = await Promise.race([ocrPromise, timeoutPromise]);
-      }
+      if (statusEl) statusEl.textContent = "Membaca teks kartu material...";
+      const ocrPromise = window.Tesseract
+        .recognize(compactCanvas, "eng", {
+          logger: (m) => {
+            if (statusEl && m && m.status === "recognizing text" && typeof m.progress === "number") {
+              statusEl.textContent = `Membaca teks... ${Math.round(m.progress * 100)}%`;
+            }
+          }
+        })
+        .then((r) => (r && r.data && r.data.text) || "")
+        .catch(() => "");
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(""), 12000));
+      ocrText = await Promise.race([ocrPromise, timeoutPromise]);
     }
 
     const combined = [ocrText, qrText].filter(Boolean).join("\n");
