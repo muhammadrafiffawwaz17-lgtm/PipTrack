@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.6.2";
+const APP_VERSION = "2.6.3";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -655,6 +655,51 @@ function renderModels() {
   syncPrevStockFromSelectedModel();
 }
 
+function getMoTargetMaterials() {
+  const filterModelId = document.getElementById("mo-model-filter")?.value || "ALL";
+  const selectedVal = document.getElementById("mo-material-select")?.value || "__ALL_MODEL__";
+
+  const modelItems =
+    filterModelId && filterModelId !== "ALL"
+      ? state.bomMaterials.filter((b) => b.modelId === filterModelId)
+      : state.bomMaterials;
+
+  if (selectedVal === "__ALL_MODEL__" || !selectedVal) {
+    return modelItems;
+  }
+  const single = modelItems.find((b) => b.id === selectedVal);
+  return single ? [single] : modelItems;
+}
+
+function renderMoTargetPreview() {
+  const preview = document.getElementById("mo-target-materials-preview");
+  if (!preview) return;
+  const qty = Number(document.getElementById("mo-qty")?.value || 0);
+  const targets = getMoTargetMaterials();
+
+  if (!targets.length) {
+    preview.innerHTML = `<p class="text-amber-300">Belum ada material BOM terdaftar untuk model ini. Tambahkan dulu di menu <strong>Master Material (BOM)</strong>.</p>`;
+    return;
+  }
+
+  const headerText =
+    targets.length > 1
+      ? `<p class="font-bold text-sky-300">Otomatis masuk ke seluruh ${targets.length} material terdaftar sesuai model (${qty > 0 ? `+${qty} pcs / material` : "isi jumlah datang"}):</p>`
+      : `<p class="font-bold text-sky-300">Material terpilih (${qty > 0 ? `+${qty} pcs` : "isi jumlah datang"}):</p>`;
+
+  const listHtml = targets
+    .map((b) => {
+      const nextStock = Number(b.stock || 0) + (qty > 0 ? qty : 0);
+      return `<div class="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-b-0 gap-2 text-[11px]">
+        <span class="min-w-0 break-words"><strong class="font-mono text-indigo-300 break-all">[${escapeHtml(b.code)}]</strong> ${escapeHtml(b.name)} <span class="text-slate-400">(${escapeHtml(b.modelName)})</span></span>
+        <span class="font-mono shrink-0 text-emerald-300">Stok: ${Number(b.stock || 0)} → <strong>${nextStock} pcs</strong></span>
+      </div>`;
+    })
+    .join("");
+
+  preview.innerHTML = headerText + listHtml;
+}
+
 function renderMoMaterialDropdown() {
   const filterModelId = document.getElementById("mo-model-filter").value;
   const matSelect = document.getElementById("mo-material-select");
@@ -667,18 +712,27 @@ function renderMoMaterialDropdown() {
 
   if (!items.length) {
     const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "-- Belum ada material BOM --";
+    opt.value = "__ALL_MODEL__";
+    opt.textContent = "Semua Material Model (Belum ada BOM)";
     matSelect.appendChild(opt);
+    renderMoTargetPreview();
     return;
   }
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "__ALL_MODEL__";
+  allOpt.textContent = `★ Otomatis Semua Material Model (${items.length} jenis)`;
+  matSelect.appendChild(allOpt);
 
   items.forEach((b) => {
     const opt = document.createElement("option");
     opt.value = b.id;
-    opt.textContent = `[${b.code}] ${b.name} — ${b.modelName} (Sisa: ${b.stock} pcs)`;
+    opt.textContent = `Satuan: [${b.code}] ${b.name} (Sisa: ${b.stock} pcs)`;
     matSelect.appendChild(opt);
   });
+
+  matSelect.value = "__ALL_MODEL__";
+  renderMoTargetPreview();
 }
 
 function renderBomMaterials() {
@@ -976,8 +1030,7 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Pembaruan yang telah dipasang:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Perbaikan Simulasi Pemakaian:</strong> Baris kode material panjang dan perhitungan terpakai/sisa kini terbungkus rapi di dalam kartu tanpa melewati batas kolom.</li>
-      <li><strong>Stok Kemarin Auto & Manual:</strong> Stok Barang Jadi Kemarin otomatis terisi dari data model/log terakhir dan tetap bisa diedit manual (tersedia tombol <em>Isi Otomatis</em>).</li>
+      <li><strong>MO Otomatis Semua Material Model:</strong> Saat MO disimpan, seluruh material BOM yang terdaftar sesuai model otomatis masuk dan bertambah stoknya secara serentak tanpa harus memilih satu per satu.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1394,36 +1447,42 @@ document.addEventListener("DOMContentLoaded", () => {
   // 3. Input MO List Material Datang (per tanggal dari atasan -> menambah stok kode material)
   document.getElementById("mo-model-filter").addEventListener("change", renderMoMaterialDropdown);
 
+  document.getElementById("mo-material-select")?.addEventListener("change", renderMoTargetPreview);
+  document.getElementById("mo-qty")?.addEventListener("input", renderMoTargetPreview);
+
   document.getElementById("mo-in-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const date = document.getElementById("mo-date").value || todayISO();
     const moNumber = document.getElementById("mo-number").value.trim().toUpperCase();
-    const bomId = document.getElementById("mo-material-select").value;
     const qty = Number(document.getElementById("mo-qty").value || 0);
     const note = document.getElementById("mo-note").value.trim();
 
-    const bomItem = state.bomMaterials.find((b) => b.id === bomId);
-    if (!bomItem || !moNumber || qty <= 0) return;
+    const targets = getMoTargetMaterials();
+    if (!targets.length || !moNumber || qty <= 0) return;
 
-    bomItem.stock = Number(bomItem.stock || 0) + qty;
-    await persistDoc("piptrack_bom_materials", bomItem);
+    const baseTs = Date.now();
+    for (let i = 0; i < targets.length; i++) {
+      const bomItem = targets[i];
+      bomItem.stock = Number(bomItem.stock || 0) + qty;
+      await persistDoc("piptrack_bom_materials", bomItem);
 
-    const moEntry = {
-      id: "mo-" + Date.now(),
-      date,
-      moNumber,
-      modelId: bomItem.modelId,
-      modelName: bomItem.modelName,
-      bomId: bomItem.id,
-      materialCode: bomItem.code,
-      materialName: bomItem.name,
-      qty,
-      note,
-      userId: getActiveUserId()
-    };
+      const moEntry = {
+        id: `mo-${baseTs}-${i}`,
+        date,
+        moNumber,
+        modelId: bomItem.modelId,
+        modelName: bomItem.modelName,
+        bomId: bomItem.id,
+        materialCode: bomItem.code,
+        materialName: bomItem.name,
+        qty,
+        note,
+        userId: getActiveUserId()
+      };
 
-    state.moList.unshift(moEntry);
-    await persistDoc("piptrack_mo_list", moEntry);
+      state.moList.unshift(moEntry);
+      await persistDoc("piptrack_mo_list", moEntry);
+    }
 
     document.getElementById("mo-qty").value = "";
     document.getElementById("mo-note").value = "";
