@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.7.9";
+const APP_VERSION = "2.8.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -40,6 +40,7 @@ let state = {
 
 const TAB_LABELS = {
   dashboard: "Dashboard & Produksi",
+  "production-log": "Laporan Produksi",
   materials: "Master Material (BOM)",
   "mo-list": "MO List / Material Datang",
   "add-model": "Tambah Model",
@@ -507,10 +508,17 @@ function syncPrevStockFromSelectedModel(forceAuto = true) {
   updateFormulaAndBomPreview();
 }
 
+function getMoProductTargetUnits(m) {
+  if (m && m.moInputQty !== undefined && m.moInputQty !== null && Number(m.moInputQty) > 0) {
+    return Number(m.moInputQty);
+  }
+  const ratio = Math.max(1, Number(m?.usagePerUnit || 1));
+  return Math.round(Number(m?.qty || 0) / ratio);
+}
+
 function renderKpi() {
   const totalModels = state.models.length;
   const totalMatTypes = state.bomMaterials.length;
-  const totalMatStock = state.bomMaterials.reduce((acc, b) => acc + Number(b.stock || 0), 0);
   const todayStr = todayISO();
 
   const todayProd = state.logs
@@ -523,15 +531,66 @@ function renderKpi() {
       return acc + val;
     }, 0);
 
-  const todayMoQty = state.moList
-    .filter((m) => m.date === todayStr)
-    .reduce((acc, m) => acc + Number(m.qty || 0), 0);
+  // Deduplicate MO target per (moNumber + modelId) so 1 MO of 300 = 300 produk jadi
+  const seenMoModel = new Map();
+  state.moList.forEach((m) => {
+    const key = `${String(m.moNumber || m.id)}__${String(m.modelId || m.modelName)}`;
+    const units = getMoProductTargetUnits(m);
+    if (!seenMoModel.has(key) || units > seenMoModel.get(key).units) {
+      seenMoModel.set(key, {
+        modelId: m.modelId,
+        modelName: m.modelName,
+        units
+      });
+    }
+  });
+
+  const moTargetByModel = new Map();
+  let totalMoTargetUnits = 0;
+  seenMoModel.forEach((entry) => {
+    totalMoTargetUnits += entry.units;
+    const mKey = entry.modelId || entry.modelName;
+    moTargetByModel.set(mKey, (moTargetByModel.get(mKey) || 0) + entry.units);
+  });
+
+  const producedByModel = new Map();
+  state.logs.forEach((l) => {
+    const val = Math.max(
+      0,
+      l.manualOverride !== null && l.manualOverride !== undefined
+        ? Number(l.manualOverride)
+        : Number(l.production || 0)
+    );
+    const mKey = l.modelId || l.modelName;
+    producedByModel.set(mKey, (producedByModel.get(mKey) || 0) + val);
+  });
+
+  const unproducedListEl = document.getElementById("kpi-unproduced-per-model");
+  if (unproducedListEl) {
+    const modelKeys = new Set([...moTargetByModel.keys(), ...producedByModel.keys()]);
+    if (!modelKeys.size) {
+      unproducedListEl.innerHTML = `<p class="text-slate-500 text-[11px]">Belum ada target MO</p>`;
+    } else {
+      const itemsHtml = Array.from(modelKeys).map((mKey) => {
+        const modelObj = state.models.find((m) => m.id === mKey || m.name === mKey);
+        const labelName = modelObj ? modelObj.name : mKey;
+        const targetUnits = moTargetByModel.get(mKey) || 0;
+        const doneUnits = producedByModel.get(mKey) || 0;
+        const remaining = Math.max(0, targetUnits - doneUnits);
+        return `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/70 last:border-b-0">
+          <span class="truncate text-slate-200 font-medium">${escapeHtml(labelName)}</span>
+          <strong class="font-mono tabular-nums shrink-0 ${remaining > 0 ? "text-amber-300" : "text-emerald-400"}">${remaining.toLocaleString("id-ID")} unit</strong>
+        </div>`;
+      });
+      unproducedListEl.innerHTML = itemsHtml.join("");
+    }
+  }
 
   document.getElementById("kpi-models").textContent = totalModels;
   document.getElementById("kpi-mat-types").textContent = totalMatTypes;
-  document.getElementById("kpi-mat-stock").textContent = totalMatStock.toLocaleString("id-ID");
   document.getElementById("kpi-today-prod").textContent = todayProd.toLocaleString("id-ID");
-  document.getElementById("kpi-material-in").textContent = todayMoQty.toLocaleString("id-ID");
+  const moTargetEl = document.getElementById("kpi-mo-target-total");
+  if (moTargetEl) moTargetEl.textContent = totalMoTargetUnits.toLocaleString("id-ID");
 }
 
 function renderModels() {
@@ -1595,6 +1654,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("dash-to-bom-btn")?.addEventListener("click", () => switchTab("materials"));
   document.getElementById("dash-to-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("jump-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("dash-to-prod-log-btn")?.addEventListener("click", () => switchTab("production-log"));
   document.getElementById("jump-add-model-btn")?.addEventListener("click", () => switchTab("add-model"));
   document.getElementById("mo-to-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("report-to-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
