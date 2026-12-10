@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "2.5.4";
+const APP_VERSION = "2.5.5";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -457,10 +457,16 @@ function renderModels() {
         </div>
       </div>
 
-      <button type="button" data-reset-id="${m.id}"
-        class="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 border border-slate-800 hover:border-rose-500/35 text-xs font-semibold transition">
-        ▷ Mulai Siklus Baru (Stok Jadi dari 0)
-      </button>
+      <div class="flex items-center gap-2">
+        <button type="button" data-reset-id="${m.id}"
+          class="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-cyan-500/15 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-xs font-semibold transition">
+          ▷ Siklus Baru
+        </button>
+        <button type="button" data-del-model="${m.id}"
+          class="py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-rose-300 border border-slate-800 hover:border-rose-500/40 text-xs font-semibold transition">
+          Hapus
+        </button>
+      </div>
     `;
     grid.appendChild(tile);
 
@@ -472,6 +478,11 @@ function renderModels() {
       <td class="py-2.5 px-3 text-cyan-300 font-semibold">#${m.cycle || 1}</td>
       <td class="py-2.5 px-3 text-indigo-300 font-semibold">${modelBoms.length} jenis material</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${Number(m.currentStock || 0)} unit</td>
+      <td class="py-2.5 px-3">
+        <button type="button" data-del-model="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
+          Hapus
+        </button>
+      </td>
     `;
     regTbody.appendChild(row);
   });
@@ -488,6 +499,26 @@ function renderModels() {
       target.cycle = Number(target.cycle || 1) + 1;
       target.currentStock = 0;
       await persistDoc("piptrack_models", target);
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll("[data-del-model]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-model");
+      const target = state.models.find((item) => item.id === id);
+      if (!target) return;
+      const ok = confirm(`Hapus model "${target.name}"? Material BOM yang terhubung ke model ini juga akan ikut dihapus.`);
+      if (!ok) return;
+
+      const linkedBoms = state.bomMaterials.filter((b) => b.modelId === id);
+      state.models = state.models.filter((item) => item.id !== id);
+      state.bomMaterials = state.bomMaterials.filter((item) => item.modelId !== id);
+
+      await deleteDocCloud("piptrack_models", id);
+      for (const b of linkedBoms) {
+        await deleteDocCloud("piptrack_bom_materials", b.id);
+      }
       renderAll();
     });
   });
