@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.8";
+const APP_VERSION = "3.3.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -33,6 +33,7 @@ let state = {
   moReceiptStatus: {}, // key: `${modelId}__${moNumber}` -> { received: bool, receivedAt: string, partialNotes: { [matKey]: { receivedQty: number, note: string } } }
   logs: [],
   rejects: [],
+  dailyTargets: [],
   ownerProfile: Object.freeze({
     role: "OWNER",
     roleLabel: FIXED_OWNER_ROLE.label,
@@ -41,7 +42,8 @@ let state = {
 };
 
 const TAB_LABELS = {
-  dashboard: "Dashboard & Produksi",
+  dashboard: "Dashboard",
+  "daily-progress": "Progres Produksi",
   "production-log": "Laporan Produksi",
   materials: "Master Material (BOM)",
   "mo-list": "MO List / Material Datang",
@@ -358,6 +360,7 @@ function loadLocalState() {
       state.moList = Array.isArray(parsed.moList) ? parsed.moList : [];
       state.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
       state.rejects = Array.isArray(parsed.rejects) ? parsed.rejects : [];
+      state.dailyTargets = Array.isArray(parsed.dailyTargets) ? parsed.dailyTargets : [];
       state.moReceiptStatus =
         parsed.moReceiptStatus && typeof parsed.moReceiptStatus === "object"
           ? parsed.moReceiptStatus
@@ -416,6 +419,7 @@ function saveLocalState() {
       moList: state.moList,
       logs: state.logs,
       rejects: state.rejects,
+      dailyTargets: state.dailyTargets || [],
       moReceiptStatus: state.moReceiptStatus || {},
       ownerRole: "OWNER"
     })
@@ -445,6 +449,12 @@ async function loadCloudData() {
     if (!moSnap.empty) state.moList = moSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!logsSnap.empty) state.logs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!rejectsSnap.empty) state.rejects = rejectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    try {
+      const dailyTargetsSnap = await db.collection("piptrack_daily_targets").where("userId", "==", uid).get();
+      if (!dailyTargetsSnap.empty) state.dailyTargets = dailyTargetsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (targetErr) {
+      console.warn("Target produksi harian belum dapat dimuat dari cloud:", targetErr);
+    }
     try {
       const recSnap = await db.collection("piptrack_mo_receipts").where("userId", "==", uid).get();
       if (!recSnap.empty) {
@@ -2852,6 +2862,7 @@ async function shareOrSaveReportImage() {
 function renderAll() {
   enforceImmutableOwnerRole();
   renderKpi();
+  renderDailyProgress();
   renderModels();
   renderBomMaterials();
   renderMoList();
@@ -2907,10 +2918,10 @@ function checkBackgroundReleaseOnce() {
 
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
-    <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Urutan Alokasi MO Otomatis Sesuai Kode (0000 → 0001):</strong> Produksi selalu memotong MO sesuai urutan kode alami (misal <code>SCDDYN2612090000</code> lalu otomatis melimpah ke <code>SCDDYN2612090001</code>).</li>
-      <li><strong>Tidak Terblokir Saat MO Pertama Siap:</strong> Input produksi tetap dapat disimpan selama MO aktif pertama sudah diterima materialnya, dengan informasi jelas untuk sisa yang menunggu MO lanjutan.</li>
+      <li>Halaman Progres Produksi dengan target harian per model.</li>
+      <li>Grafik perbandingan target dan hasil aktual.</li>
+      <li>Penataan ulang menu Pengelolaan dan Dashboard.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -4007,6 +4018,103 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 
+/* ===== PIPTRACK DAILY PRODUCTION TARGETS ===== */
+function getDailyActual(date, modelId) {
+  return (state.logs || []).reduce((sum, log) => {
+    if (String(log.date || "") !== String(date || "")) return sum;
+    // Model ID is the stable key. Do not merge different models just because
+    // their display names happen to be identical.
+    if (String(log.modelId || "") !== String(modelId || "")) return sum;
+    const qty = getEffectiveLogProduction(log);
+    return sum + (Number.isFinite(qty) ? qty : 0);
+  }, 0);
+}
+
+function renderDailyProgress() {
+  const dateInput = document.getElementById("daily-progress-date");
+  const modelSelect = document.getElementById("daily-target-model");
+  const chart = document.getElementById("daily-progress-chart");
+  const totalEl = document.getElementById("daily-progress-total");
+  if (!dateInput || !modelSelect || !chart || !totalEl) return;
+  if (!dateInput.value) dateInput.value = todayISO();
+  const date = dateInput.value;
+  const models = (state.models || []).filter(m => m && m.active !== false);
+  const currentModel = modelSelect.value;
+  modelSelect.innerHTML = '<option value="">Pilih model</option>' + models.map(m => `<option value="${escapeHtml(String(m.id))}">${escapeHtml(String(m.name || "Model"))}</option>`).join("");
+  if (currentModel && models.some(m => String(m.id) === currentModel)) modelSelect.value = currentModel;
+
+  const targets = (state.dailyTargets || []).filter(t => String(t.date) === date);
+  const rows = targets.map(t => {
+    const model = models.find(m => String(m.id) === String(t.modelId));
+    const modelName = t.modelName || (model && model.name) || "Model dihapus";
+    const target = Math.max(0, Number(t.target) || 0);
+    const actual = getDailyActual(date, t.modelId);
+    const pct = target > 0 ? Math.round(actual / target * 100) : 0;
+    const difference = actual - target;
+    return { modelId: t.modelId, modelName, target, actual, pct, difference };
+  }).sort((a,b) => a.modelName.localeCompare(b.modelName));
+  const totalTarget = rows.reduce((s,r) => s + r.target, 0);
+  const totalActual = rows.reduce((s,r) => s + r.actual, 0);
+  const totalPct = totalTarget ? Math.round(totalActual / totalTarget * 100) : 0;
+  totalEl.textContent = `${totalActual.toLocaleString("id-ID")} / ${totalTarget.toLocaleString("id-ID")} unit · ${totalPct}%`;
+  if (!rows.length) {
+    chart.innerHTML = '<p class="text-xs text-slate-500">Belum ada target untuk tanggal ini. Masukkan target setiap model di atas.</p>';
+    return;
+  }
+  chart.innerHTML = rows.map(r => {
+    const max = Math.max(r.target, r.actual, 1);
+    const targetWidth = Math.max(2, r.target / max * 100);
+    const actualWidth = Math.max(r.actual ? 2 : 0, r.actual / max * 100);
+    const status = r.difference >= 0
+      ? `Melebihi ${r.difference.toLocaleString("id-ID")} unit`
+      : `Kurang ${Math.abs(r.difference).toLocaleString("id-ID")} unit`;
+    const color = r.difference >= 0 ? "bg-emerald-400" : "bg-cyan-400";
+    return `<div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">\n      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-white">${escapeHtml(r.modelName)}</strong><span class="text-[11px] font-bold ${r.difference >= 0 ? "text-emerald-300" : "text-amber-300"}">${r.pct}% · ${r.difference >= 0 ? "Target tercapai" : "Belum tercapai"}</span></div>\n      <div class="space-y-1.5"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${r.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-slate-500" style="width:${targetWidth}%"></div></div><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${r.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${actualWidth}%"></div></div><div class="text-[11px] ${r.difference >= 0 ? "text-emerald-300" : "text-amber-300"}">${status}</div></div>\n    </div>`;
+  }).join("");
+}
+
+async function saveDailyTarget(event) {
+  event.preventDefault();
+  const date = document.getElementById("daily-progress-date")?.value || todayISO();
+  const modelId = document.getElementById("daily-target-model")?.value || "";
+  const target = Number(document.getElementById("daily-target-qty")?.value || 0);
+  const model = (state.models || []).find(m => String(m.id) === modelId);
+  const status = document.getElementById("daily-target-status");
+  if (!model || !Number.isInteger(target) || target < 1) {
+    if (status) status.textContent = "Pilih model dan isi target minimal 1 unit.";
+    return;
+  }
+  const id = `target_${date}_${modelId}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const existing = (state.dailyTargets || []).find(t => t.id === id);
+  const item = { ...(existing || {}), id, date, modelId, modelName: model.name, target, updatedAt: new Date().toISOString(), userId: getActiveUserId() };
+  if (!existing) item.createdAt = item.updatedAt;
+  const idx = (state.dailyTargets || []).findIndex(t => t.id === id);
+  if (idx >= 0) state.dailyTargets[idx] = item; else state.dailyTargets.push(item);
+  saveLocalState();
+  if (db && currentUser && !isDemoMode) {
+    try {
+      await db.collection("piptrack_daily_targets").doc(id).set(item, { merge: true });
+      if (status) status.textContent = `Target ${model.name} tersimpan dan tersinkron ke cloud.`;
+    } catch (err) {
+      console.error("Gagal menyimpan target harian:", err);
+      if (status) status.textContent = "Target tersimpan di perangkat, tetapi cloud gagal. Periksa izin Firebase.";
+    }
+  } else if (status) {
+    status.textContent = "Target tersimpan di perangkat ini (Mode Demo/Lokal).";
+  }
+  document.getElementById("daily-target-qty").value = "";
+  renderDailyProgress();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const dateInput = document.getElementById("daily-progress-date");
+  const form = document.getElementById("daily-target-form");
+  if (dateInput) dateInput.value = todayISO();
+  if (dateInput) dateInput.addEventListener("change", renderDailyProgress);
+  if (form) form.addEventListener("submit", saveDailyTarget);
+});
+/* ===== END PIPTRACK DAILY PRODUCTION TARGETS ===== */
+
 /* ===== PIPTRACK FULL BACKUP ===== */
 (function addFullBackupButton() {
   const csvBtn = document.getElementById("export-csv-btn");
@@ -4144,6 +4252,11 @@ document.addEventListener("DOMContentLoaded", () => {
           name: "piptrack_rejects",
           label: "Reject",
           items: imported.rejects
+        },
+        {
+          name: "piptrack_daily_targets",
+          label: "Target Produksi Harian",
+          items: imported.dailyTargets || []
         }
       ];
 
@@ -4371,6 +4484,7 @@ function startCloudRealtimeSync() {
   listenCollection("piptrack_mo_list", "moList");
   listenCollection("piptrack_logs", "logs");
   listenCollection("piptrack_rejects", "rejects");
+  listenCollection("piptrack_daily_targets", "dailyTargets");
 
   var receiptUnsubscribe = db.collection("piptrack_mo_receipts")
     .where("userId", "==", uid)

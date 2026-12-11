@@ -1,26 +1,13 @@
-
 {
-  "id": "./",
   "name": "PipTrack — Production, BOM & MO Material Workspace",
   "short_name": "PipTrack",
-  "description": "Production & Stock Workspace dengan BOM Material (1x / 2x), MO List Material Datang, dan Laporan Harian Bilingual.",
-  "lang": "id",
-  "dir": "ltr",
+  "description": "PipTrack untuk pengelolaan BOM, MO, catatan produksi, dan target produksi harian.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "display_override": [
-    "standalone"
-  ],
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#060a12",
   "theme_color": "#060a12",
-  "categories": [
-    "business",
-    "productivity",
-    "utilities"
-  ],
-  "prefer_related_applications": false,
   "icons": [
     {
       "src": "./icon-192.png",
@@ -35,5 +22,5 @@
       "purpose": "any maskable"
     }
   ],
-  "version": "3.2.8"
+  "version": "3.3.0"
 }
