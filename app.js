@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.0";
+const APP_VERSION = "3.2.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -598,31 +598,7 @@ function computePerMoLedger() {
     logsByModel.get(mKey).push(l);
   });
 
-  byModel.forEach((queue, mKey) => {
-    const mLogs = logsByModel.get(mKey) || [];
-    let totalProdPool = mLogs.reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
-
-    queue.forEach((mo, idx) => {
-      const canConsume =
-        idx === queue.length - 1
-          ? totalProdPool
-          : Math.min(totalProdPool, Math.max(0, mo.targetUnits));
-      const allocated = Math.min(canConsume, Math.max(0, mo.targetUnits));
-      mo.producedUnits = allocated;
-      mo.remainingUnits = Math.max(0, mo.targetUnits - allocated);
-      mo.completed = mo.targetUnits > 0 && mo.producedUnits >= mo.targetUnits;
-      totalProdPool = Math.max(0, totalProdPool - allocated);
-
-      // Deduct per-MO material stock according to allocated units on this MO
-      mo.materials.forEach((mat) => {
-        const used = allocated * Math.max(1, Number(mat.usagePerUnit || 1));
-        mat.usedQty = used;
-        mat.remainingQty = Math.max(0, mat.receivedQty - used);
-      });
-    });
-  });
-
-  // Attach unexchanged (active) material rejects to their respective MO
+  // Attach unexchanged (active) material rejects to their respective MO first
   (state.rejects || []).forEach((r) => {
     if (r.exchanged) return;
     const mObj = state.models.find((m) => m.id === r.modelId || m.name === r.modelName);
@@ -634,6 +610,35 @@ function computePerMoLedger() {
     }
   });
 
+  byModel.forEach((queue, mKey) => {
+    const mLogs = logsByModel.get(mKey) || [];
+    let totalProdPool = mLogs.reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
+
+    queue.forEach((mo, idx) => {
+      const rejectUnits = (mo.activeRejects || []).reduce((s, r) => s + Math.max(0, Number(r.qty || 0)), 0);
+      const effectiveCap = Math.max(0, Number(mo.targetUnits || 0) - rejectUnits);
+      mo.rejectUnits = rejectUnits;
+      mo.effectiveCapacity = effectiveCap;
+
+      const canConsume =
+        idx === queue.length - 1
+          ? totalProdPool
+          : Math.min(totalProdPool, effectiveCap);
+      const allocated = Math.min(canConsume, effectiveCap);
+      mo.producedUnits = allocated;
+      mo.remainingUnits = Math.max(0, effectiveCap - allocated);
+      mo.completed = effectiveCap > 0 && mo.producedUnits >= effectiveCap;
+      totalProdPool = Math.max(0, totalProdPool - allocated);
+
+      // Deduct per-MO material stock according to allocated units on this MO
+      mo.materials.forEach((mat) => {
+        const used = allocated * Math.max(1, Number(mat.usagePerUnit || 1));
+        mat.usedQty = used;
+        mat.remainingQty = Math.max(0, mat.receivedQty - used);
+      });
+    });
+  });
+
   return byModel;
 }
 
@@ -642,23 +647,26 @@ function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
   const ledger = computePerMoLedger();
   const queue = ledger.get(modelId) || [];
   const activeQueue = queue.filter((mo) => !mo.completed);
-  const blockedMo = activeQueue.find((mo) => mo.activeRejects && mo.activeRejects.length > 0) || null;
 
   let pool = Math.max(0, Number(candidateUnits || 0));
   const allocations = [];
 
   for (let i = 0; i < activeQueue.length; i++) {
     const mo = activeQueue[i];
-    const take = i === activeQueue.length - 1 ? pool : Math.min(pool, mo.remainingUnits);
+    const rem = Number(mo.remainingUnits || 0);
+    const take = i === activeQueue.length - 1 ? pool : Math.min(pool, rem);
+    const overflow = i < activeQueue.length - 1 && pool > rem;
     if (take > 0 || i === 0) {
       allocations.push({
         moNumber: mo.moNumber,
         targetUnits: mo.targetUnits,
+        rejectUnits: mo.rejectUnits || 0,
+        effectiveCapacity: mo.effectiveCapacity ?? mo.targetUnits,
         alreadyProduced: mo.producedUnits,
-        remainingBefore: mo.remainingUnits,
+        remainingBefore: rem,
         allocatedNow: take,
-        willComplete: mo.remainingUnits > 0 && take >= mo.remainingUnits,
-        overflowToNext: i < activeQueue.length - 1 && pool > mo.remainingUnits,
+        willComplete: rem > 0 && take >= rem,
+        overflowToNext: overflow,
         activeRejects: mo.activeRejects || []
       });
     }
@@ -668,7 +676,6 @@ function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
   return {
     queue,
     activeQueue,
-    blockedMo,
     allocations
   };
 }
@@ -696,23 +703,11 @@ function updateFormulaAndBomPreview() {
         submitBtn.disabled = false;
         submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
       }
-    } else if (sim.blockedMo) {
-      const rejList = sim.blockedMo.activeRejects
-        .map((r) => `<span class="font-mono text-rose-200">[${escapeHtml(r.materialCode)}] ${escapeHtml(r.materialName)} (${r.qty} pcs)</span>`)
-        .join(", ");
-      moBox.className = "p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/60 space-y-2";
-      moPreviewEl.innerHTML = `
-        <div class="flex items-start gap-2 text-rose-200">
-          <span class="font-extrabold text-rose-400">⛔ PRODUKSI DIKUNCI:</span>
-          <span>MO <strong class="font-mono text-white">${escapeHtml(sim.blockedMo.moNumber)}</strong> memiliki material reject yang belum ditukarkan (${rejList}). Tukarkan material di menu <strong>Material Reject</strong> terlebih dahulu.</span>
-        </div>
-      `;
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.classList.add("opacity-45", "cursor-not-allowed");
-      }
     } else {
-      moBox.className = "p-3.5 rounded-xl bg-slate-950/90 border border-sky-500/35 space-y-2";
+      const hasAnyReject = sim.allocations.some((a) => a.rejectUnits > 0);
+      moBox.className = hasAnyReject
+        ? "p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/45 space-y-2"
+        : "p-3.5 rounded-xl bg-slate-950/90 border border-sky-500/35 space-y-2";
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
@@ -722,6 +717,10 @@ function updateFormulaAndBomPreview() {
       } else {
         moPreviewEl.innerHTML = sim.allocations
           .map((al, i) => {
+            const rejNote =
+              al.rejectUnits > 0
+                ? ` <span class="text-rose-300 font-semibold">(Reject -${al.rejectUnits} → maks ${al.effectiveCapacity})</span>`
+                : "";
             const nextNote =
               al.overflowToNext && sim.allocations[i + 1]
                 ? ` <span class="text-amber-300 font-semibold">→ Kelebihan otomatis masuk ke MO ${escapeHtml(sim.allocations[i + 1].moNumber)}</span>`
@@ -730,7 +729,7 @@ function updateFormulaAndBomPreview() {
               ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">✓ Selesai</span>`
               : "";
             return `<div class="flex flex-wrap items-center justify-between gap-1.5 py-1 border-b border-slate-800/70 last:border-b-0">
-              <span>MO <strong class="font-mono text-sky-300">${escapeHtml(al.moNumber)}</strong> (Sisa target: ${al.remainingBefore}/${al.targetUnits} unit)${doneBadge}${nextNote}</span>
+              <span>MO <strong class="font-mono text-sky-300">${escapeHtml(al.moNumber)}</strong> (Sisa: ${al.remainingBefore}/${al.effectiveCapacity} unit)${rejNote}${doneBadge}${nextNote}</span>
               <span class="font-mono text-xs text-emerald-300 font-bold">Terpotong: ${al.allocatedNow} unit</span>
             </div>`;
           })
@@ -924,7 +923,12 @@ function renderModels() {
                   .join("")
               : `<p class="text-[10px] text-slate-500 italic">Tidak ada rincian material pada MO ini</p>`;
 
-            return `<div class="p-2.5 rounded-xl bg-slate-900/95 border ${mo.completed ? "border-emerald-500/40" : hasReject ? "border-rose-500/45" : "border-slate-800"} space-y-1.5">
+            const rejText =
+              mo.rejectUnits > 0
+                ? `<span class="text-[10px] text-rose-300 font-mono">Reject -${mo.rejectUnits} (maks ${mo.effectiveCapacity})</span>`
+                : "";
+
+            return `<div class="p-2.5 rounded-xl bg-slate-900/95 border ${mo.completed ? "border-emerald-500/40" : hasReject ? "border-amber-500/45" : "border-slate-800"} space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
@@ -932,14 +936,22 @@ function renderModels() {
                     <span class="text-[10px] text-slate-400 font-mono">(${mo.date || "-"})</span>
                   </div>
                   <p class="text-[11px] text-slate-300 font-mono">
-                    Produksi MO: <strong class="text-white">${mo.producedUnits}</strong> / ${mo.targetUnits} unit
+                    MO: <strong class="text-white">${mo.producedUnits}</strong> / ${mo.effectiveCapacity ?? mo.targetUnits} unit
                   </p>
+                  ${rejText}
                 </div>
-                ${checkIcon}
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${checkIcon}
+                </div>
               </div>
-              <div class="pt-1 border-t border-slate-800/80 space-y-0.5">
-                ${matRowsHtml}
-              </div>
+              <details class="pt-1 border-t border-slate-800/70">
+                <summary class="text-[10px] font-semibold text-cyan-300/90 cursor-pointer select-none hover:text-cyan-200">
+                  Lihat Material (${mo.materials.length} jenis)
+                </summary>
+                <div class="mt-1.5 space-y-0.5 max-h-40 overflow-y-auto pr-1">
+                  ${matRowsHtml}
+                </div>
+              </details>
             </div>`;
           })
           .join("")
@@ -3137,16 +3149,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const production = calculateProduction(todayStock, shipped, damaged, prevStock);
     const effectiveUnits = Math.max(0, production);
 
-    // Check if active MO on this model has an unexchanged material reject
     const sim = simulateMoAllocationForModel(model.id, effectiveUnits);
-    if (sim.blockedMo) {
-      const rejCodes = sim.blockedMo.activeRejects.map((r) => r.materialCode).join(", ");
-      showActionToast(
-        `Produksi ditolak! MO ${sim.blockedMo.moNumber} memiliki material reject (${rejCodes}) yang belum ditukarkan.`,
-        "warning"
-      );
-      return;
-    }
 
     const modelBoms = state.bomMaterials.filter((b) => b.modelId === model.id);
     const deductions = [];
