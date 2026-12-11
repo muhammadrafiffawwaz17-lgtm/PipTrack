@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.3.1";
+const APP_VERSION = "3.3.2";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -44,6 +44,7 @@ let state = {
 const TAB_LABELS = {
   dashboard: "Dashboard",
   "daily-progress": "Progres Produksi",
+  "target-settings": "Pengaturan Target",
   "production-log": "Laporan Produksi",
   materials: "Master Material (BOM)",
   "mo-list": "MO List / Material Datang",
@@ -3194,6 +3195,7 @@ function openDrawer() {
   drawer.classList.remove("-translate-x-full");
   drawer.classList.add("translate-x-0");
   backdrop.classList.remove("hidden");
+  document.body.classList.add("drawer-open");
 }
 
 function closeDrawer() {
@@ -3203,6 +3205,7 @@ function closeDrawer() {
   drawer.classList.remove("translate-x-0");
   drawer.classList.add("-translate-x-full");
   backdrop.classList.add("hidden");
+  document.body.classList.remove("drawer-open");
 }
 
 function setupSwipeNavigation() {
@@ -4032,8 +4035,9 @@ function getDailyActual(date, modelId) {
 }
 
 function renderDashboardProductionChart() {
-  const host = document.getElementById("dashboard-production-chart");
-  if (!host) return;
+  const barHost = document.getElementById("dashboard-production-bar-chart");
+  const lineHost = document.getElementById("dashboard-production-line-chart");
+  if (!barHost || !lineHost) return;
   const targets = Array.isArray(state.dailyTargets) ? state.dailyTargets : [];
   const logs = Array.isArray(state.logs) ? state.logs : [];
   const days = [];
@@ -4041,114 +4045,120 @@ function renderDashboardProductionChart() {
   for (let i = 6; i >= 0; i--) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
     const date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    const dayTargets = targets.filter(t => String(t.date || "") === date);
-    const target = dayTargets.reduce((s,t) => s + Math.max(0, Number(t.target) || 0), 0);
+    const target = targets.filter(t => String(t.date || "") === date).reduce((s,t) => s + Math.max(0, Number(t.target) || 0), 0);
     const actual = logs.filter(l => String(l.date || "") === date).reduce((s,l) => s + Math.max(0, getEffectiveLogProduction(l)), 0);
     days.push({ date, label: d.toLocaleDateString("id-ID", { day:"2-digit", month:"short" }), target, actual });
   }
   if (!days.some(d => d.target || d.actual)) {
-    host.innerHTML = '<p class="text-xs text-slate-500">Belum ada data grafik. Isi target harian pada halaman Progres Produksi dan catat hasil produksi.</p>';
-    return;
+    const empty = '<p class="text-xs text-slate-500">Belum ada data harian. Atur target pada Pengaturan Target dan catat hasil produksi.</p>';
+    barHost.innerHTML = empty; lineHost.innerHTML = empty; return;
   }
-  const max = Math.max(1, ...days.map(d => Math.max(d.target,d.actual)));
-  host.innerHTML = days.map(d => {
-    const tw = d.target ? Math.max(1, d.target / max * 100) : 0;
-    const aw = d.actual ? Math.max(1, d.actual / max * 100) : 0;
-    const met = d.target > 0 && d.actual >= d.target;
-    const pct = d.target > 0 ? Math.round(d.actual / d.target * 100) : null;
-    const status = d.target === 0 ? "Target belum diisi" : (met ? `Tercapai ${pct}%` : `Belum tercapai ${pct}%`);
-    const statusClass = d.target === 0 ? "text-slate-500" : (met ? "text-emerald-300" : "text-amber-300");
-    return `<div class="rounded-xl bg-slate-950/55 border border-slate-800/80 p-3 space-y-2">
-      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-slate-200">${d.label}</strong><span class="text-[10px] font-semibold ${statusClass}">${status}</span></div>
-      <div class="space-y-1"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${d.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-slate-500 rounded-full" style="width:${tw}%"></div></div></div>
-      <div class="space-y-1"><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${d.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ${met ? "bg-emerald-400" : "bg-cyan-400"} rounded-full" style="width:${aw}%"></div></div></div>
-    </div>`;
-  }).join("");
+  const max = Math.max(1, ...days.map(d => Math.max(d.target,d.actual))) * 1.15;
+  const W=700,H=260,L=48,R=12,T=14,B=48,plotH=H-T-B,plotW=W-L-R;
+  const y = v => T + plotH - (v/max)*plotH;
+  const grid = [0,0.25,0.5,0.75,1].map(f => { const yy=T+plotH-plotH*f; return `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#334155" stroke-width="1"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(max*f).toLocaleString("id-ID")}</text>`; }).join("");
+  const groupW=plotW/days.length, barW=Math.min(22,groupW*0.28);
+  const bars=days.map((d,i)=>{const cx=L+groupW*(i+.5); const ty=y(d.target), ay=y(d.actual); return `<rect x="${cx-barW-2}" y="${ty}" width="${barW}" height="${Math.max(0,T+plotH-ty)}" rx="3" fill="#64748b"><title>${d.label} · Target ${d.target} unit</title></rect><rect x="${cx+2}" y="${ay}" width="${barW}" height="${Math.max(0,T+plotH-ay)}" rx="3" fill="#22d3ee"><title>${d.label} · Hasil ${d.actual} unit</title></rect><text x="${cx}" y="${H-22}" text-anchor="middle" fill="#cbd5e1" font-size="10">${d.label}</text>`;}).join("");
+  barHost.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik batang target dan hasil produksi harian" class="w-full h-auto">${grid}${bars}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-slate-500"></i>Target harian</span><span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-cyan-400"></i>Hasil harian</span></div>`;
+  const pointsFor=key=>days.map((d,i)=>({x:L+groupW*(i+.5),y:y(d[key]),value:d[key]}));
+  const tp=pointsFor("target"), ap=pointsFor("actual");
+  const poly=pts=>pts.map(p=>`${p.x},${p.y}`).join(" ");
+  const dots=(pts,color)=>pts.map((p,i)=>`<circle cx="${p.x}" cy="${p.y}" r="4" fill="${color}" stroke="#0f172a" stroke-width="2"><title>${days[i].label}: ${p.value.toLocaleString("id-ID")} unit</title></circle>`).join("");
+  const labels=days.map((d,i)=>`<text x="${L+groupW*(i+.5)}" y="${H-22}" text-anchor="middle" fill="#cbd5e1" font-size="10">${d.label}</text>`).join("");
+  lineHost.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik garis tren target dan hasil produksi harian" class="w-full h-auto">${grid}<polyline points="${poly(tp)}" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${poly(ap)}" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots(tp,"#94a3b8")}${dots(ap,"#22d3ee")}${labels}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span class="inline-flex items-center gap-1"><i class="w-2.5 h-0.5 bg-slate-400"></i>Target harian</span><span class="inline-flex items-center gap-1"><i class="w-2.5 h-0.5 bg-cyan-400"></i>Hasil harian</span></div>`;
 }
 
 function renderDailyProgress() {
   const dateInput = document.getElementById("daily-progress-date");
   const modelSelect = document.getElementById("daily-target-model");
-  const chart = document.getElementById("daily-progress-chart");
+  const listHost = document.getElementById("daily-progress-chart");
   const totalEl = document.getElementById("daily-progress-total");
-  if (!dateInput || !modelSelect || !chart || !totalEl) return;
+  if (!dateInput || !modelSelect || !listHost || !totalEl) return;
   if (!dateInput.value) dateInput.value = todayISO();
   const date = dateInput.value;
   const models = (state.models || []).filter(m => m && m.active !== false);
-  const currentModel = modelSelect.value;
+  const selectedModel = modelSelect.value;
   modelSelect.innerHTML = '<option value="">Pilih model</option>' + models.map(m => `<option value="${escapeHtml(String(m.id))}">${escapeHtml(String(m.name || "Model"))}</option>`).join("");
-  if (currentModel && models.some(m => String(m.id) === currentModel)) modelSelect.value = currentModel;
-
-  const targets = (state.dailyTargets || []).filter(t => String(t.date) === date);
-  const rows = targets.map(t => {
+  if (selectedModel && models.some(m => String(m.id) === selectedModel)) modelSelect.value = selectedModel;
+  const rows = (state.dailyTargets || []).filter(t => String(t.date) === date).map(t => {
     const model = models.find(m => String(m.id) === String(t.modelId));
     const modelName = t.modelName || (model && model.name) || "Model dihapus";
     const target = Math.max(0, Number(t.target) || 0);
     const actual = getDailyActual(date, t.modelId);
     const pct = target > 0 ? Math.round(actual / target * 100) : 0;
-    const difference = actual - target;
-    return { modelId: t.modelId, modelName, target, actual, pct, difference };
+    return { id:t.id, modelId:t.modelId, modelName, target, actual, pct, difference:actual-target };
   }).sort((a,b) => a.modelName.localeCompare(b.modelName));
-  const totalTarget = rows.reduce((s,r) => s + r.target, 0);
-  const totalActual = rows.reduce((s,r) => s + r.actual, 0);
-  const totalPct = totalTarget ? Math.round(totalActual / totalTarget * 100) : 0;
-  totalEl.textContent = `${totalActual.toLocaleString("id-ID")} / ${totalTarget.toLocaleString("id-ID")} unit · ${totalPct}%`;
-  if (!rows.length) {
-    chart.innerHTML = '<p class="text-xs text-slate-500">Belum ada target untuk tanggal ini. Masukkan target setiap model di atas.</p>';
-    return;
-  }
-  chart.innerHTML = rows.map(r => {
-    const max = Math.max(r.target, r.actual, 1);
-    const targetWidth = Math.max(2, r.target / max * 100);
-    const actualWidth = Math.max(r.actual ? 2 : 0, r.actual / max * 100);
-    const status = r.difference >= 0
-      ? `Melebihi ${r.difference.toLocaleString("id-ID")} unit`
-      : `Kurang ${Math.abs(r.difference).toLocaleString("id-ID")} unit`;
-    const color = r.difference >= 0 ? "bg-emerald-400" : "bg-rose-400";
-    return `<div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">\n      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-white">${escapeHtml(r.modelName)}</strong><span class="text-[11px] font-bold ${r.difference >= 0 ? "text-emerald-300" : "text-rose-300"}">${r.pct}% · ${r.difference >= 0 ? "Target tercapai" : "Belum tercapai"}</span></div>\n      <div class="space-y-1.5"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${r.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-slate-500" style="width:${targetWidth}%"></div></div><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${r.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${actualWidth}%"></div></div><div class="text-[11px] ${r.difference >= 0 ? "text-emerald-300" : "text-rose-300"}">${status}</div></div>\n    </div>`;
-  }).join("");
+  const totalTarget=rows.reduce((s,r)=>s+r.target,0), totalActual=rows.reduce((s,r)=>s+r.actual,0);
+  totalEl.textContent=`${totalActual.toLocaleString("id-ID")} / ${totalTarget.toLocaleString("id-ID")} unit · ${totalTarget ? Math.round(totalActual/totalTarget*100) : 0}%`;
+  if (!rows.length) { listHost.innerHTML='<p class="text-xs text-slate-500">Belum ada target untuk tanggal ini. Tambahkan target melalui formulir di atas.</p>'; return; }
+  listHost.innerHTML=rows.map(r=>`<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h4 class="text-sm font-bold text-white break-words">${escapeHtml(r.modelName)}</h4><p class="text-[11px] text-slate-400 mt-1">Target ${r.target.toLocaleString("id-ID")} unit · Hasil ${r.actual.toLocaleString("id-ID")} unit</p></div><span class="text-xs font-bold ${r.difference>=0?'text-emerald-300':'text-rose-300'}">${r.pct}%</span></div>
+    <div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ${r.difference>=0?'bg-emerald-400':'bg-rose-400'}" style="width:${Math.min(100,r.pct)}%"></div></div>
+    <div class="flex gap-2 justify-end"><button type="button" data-target-edit="${escapeHtml(String(r.id))}" class="px-3 py-1.5 rounded-lg border border-cyan-500/30 text-cyan-300 text-xs font-semibold">Edit</button><button type="button" data-target-delete="${escapeHtml(String(r.id))}" class="px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-300 text-xs font-semibold">Hapus</button></div>
+  </article>`).join("");
 }
 
 async function saveDailyTarget(event) {
   event.preventDefault();
-  const date = document.getElementById("daily-progress-date")?.value || todayISO();
-  const modelId = document.getElementById("daily-target-model")?.value || "";
-  const target = Number(document.getElementById("daily-target-qty")?.value || 0);
-  const model = (state.models || []).find(m => String(m.id) === modelId);
-  const status = document.getElementById("daily-target-status");
-  if (!model || !Number.isInteger(target) || target < 1) {
-    if (status) status.textContent = "Pilih model dan isi target minimal 1 unit.";
-    return;
-  }
-  const id = `target_${date}_${modelId}`.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const existing = (state.dailyTargets || []).find(t => t.id === id);
-  const item = { ...(existing || {}), id, date, modelId, modelName: model.name, target, updatedAt: new Date().toISOString(), userId: getActiveUserId() };
-  if (!existing) item.createdAt = item.updatedAt;
-  const idx = (state.dailyTargets || []).findIndex(t => t.id === id);
-  if (idx >= 0) state.dailyTargets[idx] = item; else state.dailyTargets.push(item);
+  const date=document.getElementById("daily-progress-date")?.value||todayISO();
+  const modelId=document.getElementById("daily-target-model")?.value||"";
+  const target=Number(document.getElementById("daily-target-qty")?.value||0);
+  const model=(state.models||[]).find(m=>String(m.id)===modelId);
+  const status=document.getElementById("daily-target-status");
+  const editingId=document.getElementById("daily-target-editing-id")?.value||"";
+  if(!model||!Number.isInteger(target)||target<1){if(status)status.textContent="Pilih model dan isi target minimal 1 unit.";return;}
+  const id=editingId||`target_${date}_${modelId}`.replace(/[^a-zA-Z0-9_-]/g,"_");
+  const existing=(state.dailyTargets||[]).find(t=>t.id===id);
+  const duplicate=(state.dailyTargets||[]).find(t=>t.id!==id&&String(t.date)===date&&String(t.modelId)===modelId);
+  if(duplicate){if(status)status.textContent="Target untuk model dan tanggal tersebut sudah ada. Edit target yang sudah terdaftar.";return;}
+  const item={...(existing||{}),id,date,modelId,modelName:model.name,target,updatedAt:new Date().toISOString(),userId:getActiveUserId()};
+  if(!existing)item.createdAt=item.updatedAt;
+  const idx=(state.dailyTargets||[]).findIndex(t=>t.id===id);
+  if(idx>=0)state.dailyTargets[idx]=item;else state.dailyTargets.push(item);
   saveLocalState();
-  if (db && currentUser && !isDemoMode) {
-    try {
-      await db.collection("piptrack_daily_targets").doc(id).set(item, { merge: true });
-      if (status) status.textContent = `Target ${model.name} tersimpan dan tersinkron ke cloud.`;
-    } catch (err) {
-      console.error("Gagal menyimpan target harian:", err);
-      if (status) status.textContent = "Target tersimpan di perangkat, tetapi cloud gagal. Periksa izin Firebase.";
-    }
-  } else if (status) {
-    status.textContent = "Target tersimpan di perangkat ini (Mode Demo/Lokal).";
-  }
-  document.getElementById("daily-target-qty").value = "";
-  renderDailyProgress();
+  if(db&&currentUser&&!isDemoMode){
+    try{await db.collection("piptrack_daily_targets").doc(id).set(item,{merge:true});if(status)status.textContent=`Target ${model.name} berhasil ${existing?'diperbarui':'disimpan'} dan tersinkron ke cloud.`;}
+    catch(err){console.error("Gagal menyimpan target harian:",err);if(status)status.textContent="Target tersimpan di perangkat, tetapi cloud gagal. Periksa koneksi dan izin Firebase.";}
+  }else if(status)status.textContent="Target tersimpan di perangkat ini (Mode Demo/Lokal).";
+  document.getElementById("daily-target-qty").value="";
+  const editing=document.getElementById("daily-target-editing-id");if(editing)editing.value="";
+  const submit=document.getElementById("daily-target-submit");if(submit)submit.textContent="Simpan Target";
+  document.getElementById("daily-target-cancel-edit")?.classList.add("hidden");
+  renderAll();
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  const dateInput = document.getElementById("daily-progress-date");
-  const form = document.getElementById("daily-target-form");
-  if (dateInput) dateInput.value = todayISO();
-  if (dateInput) dateInput.addEventListener("change", renderDailyProgress);
-  if (form) form.addEventListener("submit", saveDailyTarget);
+function beginEditDailyTarget(id){
+  const item=(state.dailyTargets||[]).find(t=>String(t.id)===String(id));if(!item)return;
+  const date=document.getElementById("daily-progress-date"), model=document.getElementById("daily-target-model"), qty=document.getElementById("daily-target-qty");
+  if(date)date.value=item.date||todayISO();renderDailyProgress();
+  if(model)model.value=String(item.modelId);if(qty)qty.value=String(item.target);
+  let hidden=document.getElementById("daily-target-editing-id");if(!hidden){hidden=document.createElement("input");hidden.type="hidden";hidden.id="daily-target-editing-id";document.getElementById("daily-target-form")?.appendChild(hidden);}hidden.value=String(item.id);
+  const submit=document.getElementById("daily-target-submit");if(submit)submit.textContent="Simpan Perubahan";
+  document.getElementById("daily-target-cancel-edit")?.classList.remove("hidden");
+  const status=document.getElementById("daily-target-status");if(status)status.textContent=`Sedang mengedit target ${item.modelName||"model"}.`;
+  document.getElementById("daily-target-form")?.scrollIntoView({behavior:"smooth",block:"center"});
+}
+
+async function deleteDailyTarget(id){
+  const item=(state.dailyTargets||[]).find(t=>String(t.id)===String(id));if(!item)return;
+  if(!confirm(`Hapus target ${item.modelName||"model"} pada ${item.date}? Catatan hasil produksi tidak akan dihapus.`))return;
+  state.dailyTargets=state.dailyTargets.filter(t=>String(t.id)!==String(id));saveLocalState();
+  const status=document.getElementById("daily-target-status");
+  if(db&&currentUser&&!isDemoMode){try{await db.collection("piptrack_daily_targets").doc(String(id)).delete();if(status)status.textContent="Target berhasil dihapus dari cloud. Data hasil produksi tetap aman.";}
+  catch(err){console.error("Gagal menghapus target:",err);if(status)status.textContent="Target dihapus dari perangkat, tetapi penghapusan cloud gagal. Coba sinkronkan kembali.";}}
+  else if(status)status.textContent="Target dihapus dari perangkat ini. Data hasil produksi tetap aman.";
+  renderAll();
+}
+
+document.addEventListener("DOMContentLoaded",()=>{
+  const dateInput=document.getElementById("daily-progress-date"),form=document.getElementById("daily-target-form");
+  if(dateInput)dateInput.value=todayISO();
+  if(dateInput)dateInput.addEventListener("change",()=>{const editing=document.getElementById("daily-target-editing-id");if(editing)editing.value="";document.getElementById("daily-target-qty").value="";const submit=document.getElementById("daily-target-submit");if(submit)submit.textContent="Simpan Target";document.getElementById("daily-target-cancel-edit")?.classList.add("hidden");renderDailyProgress();});
+  if(form)form.addEventListener("submit",saveDailyTarget);
+  document.getElementById("daily-progress-chart")?.addEventListener("click",e=>{const edit=e.target.closest("[data-target-edit]");const del=e.target.closest("[data-target-delete]");if(edit)beginEditDailyTarget(edit.dataset.targetEdit);if(del)deleteDailyTarget(del.dataset.targetDelete);});
+  document.getElementById("daily-target-cancel-edit")?.addEventListener("click",()=>{const editing=document.getElementById("daily-target-editing-id");if(editing)editing.value="";form?.reset();const submit=document.getElementById("daily-target-submit");if(submit)submit.textContent="Simpan Target";document.getElementById("daily-target-cancel-edit")?.classList.add("hidden");if(dateInput)dateInput.value=todayISO();renderDailyProgress();});
 });
+
 /* ===== END PIPTRACK DAILY PRODUCTION TARGETS ===== */
 
 /* ===== PIPTRACK FULL BACKUP ===== */
