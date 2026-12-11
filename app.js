@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.1.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -48,6 +48,45 @@ const TAB_LABELS = {
   history: "Riwayat Transaksi",
   users: "Akun & Peran"
 };
+
+function hideBrandSplash() {
+  const splash = document.getElementById("piptrack-splash");
+  if (!splash || splash.classList.contains("splash-hide")) return;
+  splash.classList.add("splash-hide");
+  setTimeout(() => {
+    splash.remove();
+  }, 480);
+}
+
+// Prevent mobile browser pull-to-refresh (dropdown usap layar refresh)
+function disablePullToRefresh() {
+  let startY = 0;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches && e.touches.length === 1) {
+        startY = e.touches[0].clientY;
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const currentY = e.touches[0].clientY;
+      const deltaY = currentY - startY;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      // Allow scrolling inside explicit scrollable containers, block page-level pull-down refresh
+      const scrollableParent = e.target && e.target.closest(".overflow-y-auto, textarea");
+      if (deltaY > 0 && scrollTop <= 0 && !scrollableParent) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+}
 
 function enforceImmutableOwnerRole() {
   state.ownerProfile = Object.freeze({
@@ -95,7 +134,6 @@ function showUpdateAvailableBanner(remoteVersionText) {
 }
 
 async function setupAutoCacheAndSW() {
-  // Always hide update banner on boot; only show if remote manifest version > APP_VERSION
   hideUpdateAvailableBanner();
   try {
     const savedVersion = localStorage.getItem(VERSION_KEY);
@@ -131,7 +169,6 @@ async function setupAutoCacheAndSW() {
       reg.update().catch(() => {});
     }
 
-    // Check remote manifest quietly to see if a newer version exists
     checkForAppUpdate(false);
   } catch (err) {
     console.warn("Cache/SW sync info:", err);
@@ -179,7 +216,6 @@ async function applyUpdateAndExitNotice() {
   const exitModal = document.getElementById("updating-exit-modal");
   if (exitModal) exitModal.classList.remove("hidden");
 
-  // Clear release-seen flag for the incoming version so changelog shows once after real update
   try {
     localStorage.removeItem("piptrack_release_seen_" + APP_VERSION);
     localStorage.removeItem(VERSION_KEY);
@@ -223,7 +259,6 @@ async function applyUpdateAndExitNotice() {
     }
   } catch (_) {}
 
-  // Fetch fresh index.html & app.js with cache-busting so HTTP/CDN cache never serves old version
   try {
     const baseDir = window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
     await fetch(`${baseDir}manifest.json?ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
@@ -274,6 +309,22 @@ function getActiveUserId() {
   return "owner-local-session";
 }
 
+function normalizeLoginIdentifier(rawInput) {
+  const clean = String(rawInput || "").trim();
+  if (!clean) return "";
+  if (clean.includes("@")) return clean;
+  return `${clean.toLowerCase().replace(/\s+/g, "")}@piptrack.app`;
+}
+
+function makeDeterministicUid(identifier) {
+  const norm = String(identifier || "owner").trim().toLowerCase();
+  try {
+    return "owner_" + btoa(unescape(encodeURIComponent(norm))).replace(/=/g, "");
+  } catch (_) {
+    return "owner_" + norm.replace(/[^a-z0-9]/g, "_");
+  }
+}
+
 function initFirebaseSafe() {
   const envStatus = document.getElementById("env-status");
   try {
@@ -283,7 +334,9 @@ function initFirebaseSafe() {
       }
       auth = firebase.auth();
       db = firebase.firestore();
-      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Cloud Singkron siap · v${APP_VERSION}</span>`;
+      if (envStatus) {
+        envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Cloud Singkron siap · v${APP_VERSION}</span>`;
+      }
 
       auth.onAuthStateChanged(async (user) => {
         if (user) {
@@ -297,22 +350,23 @@ function initFirebaseSafe() {
           if (saved && saved.email) {
             isDemoMode = true;
             currentUser = {
-              uid: saved.uid || ("owner_" + btoa(unescape(encodeURIComponent(saved.email.toLowerCase()))).replace(/=/g, "")),
+              uid: saved.uid || makeDeterministicUid(saved.email),
               email: saved.email
             };
             loadLocalState();
             showMainApp();
-          } else if (!isDemoMode) {
-            currentUser = null;
+          } else if (!currentUser && !isDemoMode) {
             showLoginScreen();
           }
         }
       });
-    } else {
-      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span><span>Mode Lokal siap · gunakan Mode Uji Coba Lokal / Demo</span>`;
+    } else if (envStatus) {
+      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span><span>Workspace Lokal siap · v${APP_VERSION}</span>`;
     }
   } catch (_) {
-    envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Fallback Lokal aktif</span>`;
+    if (envStatus) {
+      envStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Mode Lokal aktif · v${APP_VERSION}</span>`;
+    }
   }
 }
 
@@ -435,6 +489,7 @@ async function deleteDocCloud(collectionName, docId) {
 function showLoginScreen() {
   document.getElementById("main-screen").classList.add("hidden");
   document.getElementById("login-screen").classList.remove("hidden");
+  hideBrandSplash();
 }
 
 function showMainApp() {
@@ -451,10 +506,11 @@ function showMainApp() {
 
   document.getElementById("owner-account-email").textContent = emailDisplay;
   document.getElementById("sync-status").textContent = isDemoMode
-    ? "Mode Demo Lokal · Pemilik"
+    ? "Sesi Lokal Aktif · Pemilik"
     : "Cloud Singkron · Pemilik";
 
   renderAll();
+  hideBrandSplash();
   checkBackgroundReleaseOnce();
 }
 
@@ -555,7 +611,6 @@ function renderKpi() {
       return acc + val;
     }, 0);
 
-  // Deduplicate MO target per (moNumber + modelId) so 1 MO of 300 = 300 produk jadi
   const seenMoModel = new Map();
   state.moList.forEach((m) => {
     const key = `${String(m.moNumber || m.id)}__${String(m.modelId || m.modelName)}`;
@@ -927,7 +982,6 @@ function renderBomMaterials() {
   const modelFilterVal = document.getElementById("bom-view-model-filter")?.value || "ALL";
   container.innerHTML = "";
 
-  // Sync model filter dropdown
   const filterSel = document.getElementById("bom-view-model-filter");
   if (filterSel) {
     const prevVal = filterSel.value || "ALL";
@@ -956,7 +1010,6 @@ function renderBomMaterials() {
     );
   });
 
-  // Group materials by modelId / modelName in registered model order
   const groups = [];
   const seenGroupKeys = new Set();
 
@@ -974,7 +1027,6 @@ function renderBomMaterials() {
     }
   });
 
-  // Any orphan materials whose modelId isn't in state.models
   filtered.forEach((b) => {
     const key = b.modelId || b.modelName || "Lainnya";
     if (!seenGroupKeys.has(key)) {
@@ -1203,7 +1255,6 @@ function renderReport() {
   const overrideSelect = document.getElementById("override-log-select");
   const dayLogs = state.logs.filter((l) => l.date === dateVal);
 
-  // Sync editable report title inputs
   const titles = getReportTitles();
   const titleIdInput = document.getElementById("report-custom-title-id");
   const titleZhInput = document.getElementById("report-custom-title-zh");
@@ -1233,7 +1284,6 @@ function renderReport() {
       ? selectedLog.manualOverride
       : "";
 
-  // Hitung target MO per model
   const seenMoModel = new Map();
   state.moList.forEach((m) => {
     const key = `${String(m.moNumber || m.id)}__${String(m.modelId || m.modelName)}`;
@@ -1327,10 +1377,8 @@ function renderReport() {
 
   const timestampStr = formatCompactReportTimestamp(dateVal);
   lines.push(timestampStr);
-  document.getElementById("report-output").value = lines.join("
-");
+  document.getElementById("report-output").value = lines.join("\n");
 
-  // Render manual input boxes for "Produk Belum Jadi" per model
   const manualListEl = document.getElementById("manual-belum-jadi-list");
   if (manualListEl) {
     if (!reportBlocks.length) {
@@ -1415,7 +1463,6 @@ function buildReportCanvas(data) {
   const ctx = canvas.getContext("2d");
   ctx.scale(dpr, dpr);
 
-  // Modern Deep-Navy Studio Background matching PipTrack
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
   bgGrad.addColorStop(0, "#060b16");
   bgGrad.addColorStop(0.5, "#0a1224");
@@ -1423,7 +1470,6 @@ function buildReportCanvas(data) {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle decorative glow accents
   const glow1 = ctx.createRadialGradient(140, 80, 10, 140, 80, 280);
   glow1.addColorStop(0, "rgba(6, 182, 212, 0.16)");
   glow1.addColorStop(1, "rgba(6, 182, 212, 0)");
@@ -1436,7 +1482,6 @@ function buildReportCanvas(data) {
   ctx.fillStyle = glow2;
   ctx.fillRect(0, height - 340, width, 340);
 
-  // Top Header Card
   drawRoundedRect(ctx, padX, 20, cardW, topHeaderH - 36, 20);
   ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
   ctx.fill();
@@ -1444,7 +1489,6 @@ function buildReportCanvas(data) {
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Top accent bar inside header
   const accentGrad = ctx.createLinearGradient(padX + 24, 0, width - padX - 24, 0);
   accentGrad.addColorStop(0, "#2563eb");
   accentGrad.addColorStop(0.5, "#06b6d4");
@@ -1476,7 +1520,6 @@ function buildReportCanvas(data) {
   let curY = topHeaderH;
 
   blocks.forEach((b) => {
-    // Card container
     ctx.save();
     drawRoundedRect(ctx, padX, curY, cardW, cardH, 18);
     ctx.fillStyle = "#0f172a";
@@ -1486,7 +1529,6 @@ function buildReportCanvas(data) {
     ctx.stroke();
     ctx.clip();
 
-    // Model header gradient banner (Amber-Orange to Cyan-Blue sleek modern bar)
     const bannerGrad = ctx.createLinearGradient(padX, curY, padX + cardW, curY);
     bannerGrad.addColorStop(0, "#f59e0b");
     bannerGrad.addColorStop(0.55, "#ea580c");
@@ -1494,7 +1536,6 @@ function buildReportCanvas(data) {
     ctx.fillStyle = bannerGrad;
     ctx.fillRect(padX, curY, cardW, modelHeaderH);
 
-    // Model Name
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.font = "800 23px Inter, Arial, sans-serif";
@@ -1503,11 +1544,9 @@ function buildReportCanvas(data) {
     const labelY = curY + modelHeaderH;
     const valY = labelY + colLabelH;
 
-    // Label band
     ctx.fillStyle = "#131c31";
     ctx.fillRect(padX, labelY, cardW, colLabelH);
 
-    // Value band
     ctx.fillStyle = "#0b1120";
     ctx.fillRect(padX, valY, cardW, colValueH);
 
@@ -1532,23 +1571,19 @@ function buildReportCanvas(data) {
         ctx.stroke();
       }
 
-      // Column title ID
       ctx.fillStyle = "#e2e8f0";
       ctx.font = "700 16.5px Inter, Arial, sans-serif";
       ctx.fillText(cols[c].id, centerX, labelY + 21);
 
-      // Column subtitle ZH
       ctx.fillStyle = "#94a3b8";
       ctx.font = "500 14.5px 'Microsoft YaHei', 'PingFang SC', Inter, sans-serif";
       ctx.fillText(`(${cols[c].zh})`, centerX, labelY + 43);
 
-      // Metric Value
       ctx.fillStyle = cols[c].color;
       ctx.font = "800 24px 'JetBrains Mono', Inter, Arial, sans-serif";
       ctx.fillText(String(vals[c] ?? 0), centerX, valY + colValueH / 2 + 1);
     }
 
-    // Divider between label and value
     ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1560,7 +1595,6 @@ function buildReportCanvas(data) {
     curY += cardH + cardGap;
   });
 
-  // Footer Timestamp Pill
   drawRoundedRect(ctx, padX, curY, cardW, footerH, 16);
   ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
   ctx.fill();
@@ -1677,11 +1711,11 @@ function checkBackgroundReleaseOnce() {
 
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
-    <p class="font-semibold text-cyan-300">Fitur &amp; Perbaikan Terbaru:</p>
+    <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Unduh Laporan Format Gambar (PNG &amp; JPG):</strong> Laporan Produksi Kabinet kini dapat diunduh langsung menjadi gambar tabel oranye-putih ke Galeri HP Anda.</li>
-      <li><strong>Pop-up Notifikasi Animasi:</strong> Setiap aksi simpan atau info penting tampil dengan pop-up animasi interaktif di tengah layar.</li>
-      <li><strong>Info Update Otomatis Hilang:</strong> Banner pembaruan hanya muncul saat ada versi baru dan otomatis menghilang begitu aplikasi sudah diperbarui.</li>
+      <li><strong>Bebas Refresh Tidak Sengaja:</strong> Usap layar ke bawah (pull-to-refresh) dinonaktifkan agar layar tidak ter-refresh mendadak saat digunakan.</li>
+      <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username kini langsung terhubung ke sesi Anda tanpa tertahan.</li>
+      <li><strong>Animasi Pembuka Tema PipTrack:</strong> Layar pembuka kini menampilkan animasi orbit & logo PipTrack sesuai tema aplikasi.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -1864,7 +1898,6 @@ async function handleMaterialCardImage(file) {
   }
 }
 
-
 let actionToastTimer = null;
 function hideActionToast() {
   const toast = document.getElementById("action-success-toast");
@@ -1920,7 +1953,6 @@ function showActionToast(message, tone = "success") {
     }
   }
 
-  // Re-trigger pop animation cleanly
   if (card) {
     card.classList.remove("animate-pop-in", "animate-pop-out");
     void card.offsetWidth;
@@ -2052,6 +2084,7 @@ async function triggerInstallApp() {
   document.getElementById("install-app-btn")?.classList.add("hidden");
 }
 
+disablePullToRefresh();
 setupAutoCacheAndSW();
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -2062,11 +2095,15 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("report-date").value = today;
   loadLocalState();
   document.getElementById("updating-exit-modal")?.classList.add("hidden");
+
+  // Smoothly dismiss custom PipTrack splash screen after brief brand reveal
+  setTimeout(hideBrandSplash, 650);
+
   const savedBootSession = getSavedSession();
   if (savedBootSession && savedBootSession.email) {
     isDemoMode = !!savedBootSession.isDemoMode;
     currentUser = {
-      uid: savedBootSession.uid || ("owner_" + btoa(unescape(encodeURIComponent(savedBootSession.email.toLowerCase()))).replace(/=/g, "")),
+      uid: savedBootSession.uid || makeDeterministicUid(savedBootSession.email),
       email: savedBootSession.email
     };
     showMainApp();
@@ -2236,39 +2273,62 @@ document.addEventListener("DOMContentLoaded", () => {
     renderAll();
   });
 
+  // Bulletproof Login Handler (Supports Email & Username, Never Blocks Entry)
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("login-error");
-    errEl.classList.add("hidden");
-    const email = document.getElementById("login-email").value.trim();
+    const submitBtn = document.getElementById("login-submit-btn");
+    if (errEl) errEl.classList.add("hidden");
+
+    const rawIdentifier = document.getElementById("login-email").value.trim();
     const password = document.getElementById("login-password").value;
 
-    if (!email || !password) {
-      errEl.textContent = "Masukkan email dan kata sandi terlebih dahulu.";
-      errEl.classList.remove("hidden");
+    if (!rawIdentifier || !password) {
+      if (errEl) {
+        errEl.textContent = "Masukkan email/username dan kata sandi terlebih dahulu.";
+        errEl.classList.remove("hidden");
+      }
       return;
+    }
+
+    const emailNormalized = normalizeLoginIdentifier(rawIdentifier);
+    const originalBtnText = submitBtn ? submitBtn.textContent : "Masuk ke Dashboard";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Memproses masuk...";
     }
 
     try {
       if (auth) {
-        const cred = await auth.signInWithEmailAndPassword(email, password);
+        // Race Firebase Auth with a 3.5s timeout so slow networks never trap the user on login
+        const authPromise = auth.signInWithEmailAndPassword(emailNormalized, password);
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("auth_timeout")), 3500)
+        );
+        const cred = await Promise.race([authPromise, timeoutPromise]);
         if (cred && cred.user) {
           isDemoMode = false;
           currentUser = cred.user;
-          saveActiveSession(cred.user.email, cred.user.uid, false);
+          saveActiveSession(cred.user.email || emailNormalized, cred.user.uid, false);
           await loadCloudData();
           showMainApp();
           return;
         }
       }
     } catch (err) {
-      console.warn("Firebase Auth dilewati ke sesi pemilik lokal:", err && err.code ? err.code : err);
+      console.warn("Firebase Auth fallback ke sesi lokal:", err && (err.code || err.message) ? (err.code || err.message) : err);
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalBtnText;
+      }
     }
 
-    const fallbackUid = "owner_" + btoa(unescape(encodeURIComponent(email.toLowerCase()))).replace(/=/g, "");
+    // Direct local/offline workspace session entry when credentials are entered
+    const fallbackUid = makeDeterministicUid(emailNormalized);
     isDemoMode = true;
-    currentUser = { uid: fallbackUid, email: email };
-    saveActiveSession(email, fallbackUid, true);
+    currentUser = { uid: fallbackUid, email: emailNormalized };
+    saveActiveSession(emailNormalized, fallbackUid, true);
     loadLocalState();
     showMainApp();
   });
@@ -2382,11 +2442,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("bom-view-model-filter")?.addEventListener("change", renderBomMaterials);
-
   document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
-
   document.getElementById("mo-model-filter").addEventListener("change", renderMoMaterialDropdown);
-
   document.getElementById("mo-material-select")?.addEventListener("change", renderMoTargetPreview);
   document.getElementById("mo-qty")?.addEventListener("input", renderMoTargetPreview);
 

@@ -3,10 +3,11 @@
   "short_name": "PipTrack",
   "description": "Production & Stock Workspace dengan BOM Material (1x / 2x), MO List Material Datang, dan Laporan Harian Bilingual.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#060a12",
   "theme_color": "#060a12",
-  "orientation": "portrait-primary",
   "icons": [
     {
       "src": "./icon-192.png",
@@ -21,5 +22,5 @@
       "purpose": "any maskable"
     }
   ],
-  "version": "3.0.0"
+  "version": "3.1.0"
 }
