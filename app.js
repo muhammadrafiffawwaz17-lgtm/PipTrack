@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.5";
+const APP_VERSION = "3.2.6";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1904,46 +1904,90 @@ function renderRejectList() {
   });
 }
 
-function renderMoList() {
-  const tbody = document.getElementById("mo-tbody");
-  const filterDate = document.getElementById("mo-filter-date").value;
-  tbody.innerHTML = "";
+let activeMoModalGroupKey = null;
 
-  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+function buildMoGroups(rows) {
+  const groupMap = new Map();
   rows.forEach((m) => {
-    const ratio = Math.max(1, Number(m.usagePerUnit || 1));
-    const addedQty = Number(m.qty || 0);
-    const moInputQty = m.moInputQty !== undefined && m.moInputQty !== null ? Number(m.moInputQty) : addedQty;
-    const ratioNote = ratio > 1 ? ` <span class="text-[10px] text-amber-300 font-mono">(${moInputQty}×${ratio})</span>` : "";
+    const moNum = String(m.moNumber || "").trim();
+    const mKey = String(m.modelId || m.modelName || "");
+    const gKey = `${m.date || ""}__${moNum}__${mKey}`;
+    const targetUnits = getMoProductTargetUnits(m);
 
-    const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40 transition";
-    tr.innerHTML = `
-      <td class="py-2.5 px-3 font-mono text-xs whitespace-nowrap">${escapeHtml(m.date)}</td>
-      <td class="py-2.5 px-3 font-mono text-sky-300 font-bold whitespace-nowrap">${escapeHtml(m.moNumber)}</td>
-      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(m.modelName)}</td>
-      <td class="py-2.5 px-3 font-mono text-indigo-300 whitespace-nowrap">${escapeHtml(m.materialCode)}</td>
-      <td class="py-2.5 px-3 text-slate-200">${escapeHtml(m.materialName)}</td>
-      <td class="py-2.5 px-3 font-mono font-bold text-emerald-400 tabular-nums whitespace-nowrap">+${addedQty} pcs${ratioNote}</td>
-      <td class="py-2.5 px-3 text-slate-400 text-xs">${escapeHtml(m.note || "-")}</td>
-      <td class="py-2.5 px-3 whitespace-nowrap">
-        <button type="button" data-del-mo="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold transition">
-          Hapus
-        </button>
-      </td>
-    `;
-    tbody.appendChild(tr);
+    if (!groupMap.has(gKey)) {
+      groupMap.set(gKey, {
+        groupKey: gKey,
+        date: m.date || "-",
+        moNumber: moNum,
+        modelId: m.modelId,
+        modelName: m.modelName || "Model",
+        targetUnits,
+        note: m.note || "",
+        items: []
+      });
+    }
+    const grp = groupMap.get(gKey);
+    if (targetUnits > grp.targetUnits) grp.targetUnits = targetUnits;
+    if (!grp.note && m.note) grp.note = m.note;
+    grp.items.push(m);
   });
+  return Array.from(groupMap.values());
+}
 
-  tbody.querySelectorAll("[data-del-mo]").forEach((btn) => {
+function openMoMaterialsModal(groupKey) {
+  const modal = document.getElementById("mo-materials-modal");
+  const titleEl = document.getElementById("mo-modal-title");
+  const subEl = document.getElementById("mo-modal-subtitle");
+  const listEl = document.getElementById("mo-modal-materials-list");
+  if (!modal || !titleEl || !subEl || !listEl) return;
+
+  const filterDate = document.getElementById("mo-filter-date")?.value || "";
+  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+  const groups = buildMoGroups(rows);
+  const grp = groups.find((g) => g.groupKey === groupKey) || buildMoGroups(state.moList).find((g) => g.groupKey === groupKey);
+
+  if (!grp) {
+    closeMoMaterialsModal();
+    return;
+  }
+
+  activeMoModalGroupKey = groupKey;
+  titleEl.textContent = `${grp.moNumber} · Model ${grp.modelName}`;
+  subEl.textContent = `Tanggal: ${grp.date} · Target: ${grp.targetUnits.toLocaleString("id-ID")} unit · ${grp.items.length} jenis material${grp.note ? ` · "${grp.note}"` : ""}`;
+
+  listEl.innerHTML = grp.items
+    .map((m) => {
+      const ratio = Math.max(1, Number(m.usagePerUnit || 1));
+      const addedQty = Number(m.qty || 0);
+      const moInputQty = m.moInputQty !== undefined && m.moInputQty !== null ? Number(m.moInputQty) : addedQty;
+      const ratioNote = ratio > 1 ? ` (${moInputQty}×${ratio})` : "";
+      return `
+        <div class="p-3 rounded-2xl bg-slate-950/95 border border-slate-800 flex items-center justify-between gap-2.5">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-mono text-xs font-extrabold text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-2 py-0.5 rounded-md break-all">${escapeHtml(m.materialCode)}</span>
+              <span class="font-mono text-xs font-bold text-emerald-400">+${addedQty} pcs${ratioNote}</span>
+            </div>
+            <p class="text-xs font-semibold text-slate-200 break-words">${escapeHtml(m.materialName)}</p>
+          </div>
+          <button type="button" data-del-mo-item="${escapeHtml(m.id)}"
+            class="shrink-0 text-xs px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-semibold transition">
+            Hapus
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-del-mo-item]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-del-mo");
+      const id = btn.getAttribute("data-del-mo-item");
       const target = state.moList.find((item) => item.id === id);
       if (!target) return;
       const addedQty = Number(target.qty || 0);
       const ok = await openThemedConfirm({
-        title: `Hapus MO ${target.moNumber}?`,
-        message: `Material [${target.materialCode}] ${target.materialName} (+${addedQty} pcs) akan dihapus dan stok material akan dikurangi kembali ${addedQty} pcs.`
+        title: `Hapus Material ${target.materialCode}?`,
+        message: `Material [${target.materialCode}] ${target.materialName} (+${addedQty} pcs) pada ${target.moNumber} akan dihapus dan stok dikurangi ${addedQty} pcs.`
       });
       if (!ok) return;
 
@@ -1958,7 +2002,126 @@ function renderMoList() {
       state.moList = state.moList.filter((item) => item.id !== id);
       await deleteDocCloud("piptrack_mo_list", id);
       renderAll();
-      showActionToast(`MO ${target.moNumber} dihapus & stok dikembalikan -${addedQty} pcs`, "info");
+      openMoMaterialsModal(groupKey);
+      showActionToast(`Material ${target.materialCode} dihapus & stok dikembalikan -${addedQty} pcs`, "info");
+    });
+  });
+
+  const delAllBtn = document.getElementById("mo-modal-delete-all-btn");
+  if (delAllBtn) {
+    delAllBtn.onclick = async () => {
+      const ok = await openThemedConfirm({
+        title: `Hapus Seluruh MO ${grp.moNumber} (${grp.modelName})?`,
+        message: `Seluruh ${grp.items.length} jenis material pada MO ${grp.moNumber} Model ${grp.modelName} akan dihapus dan stok masing-masing material dikembalikan seperti semula.`
+      });
+      if (!ok) return;
+
+      for (const target of grp.items) {
+        const addedQty = Number(target.qty || 0);
+        const linkedBom = state.bomMaterials.find(
+          (b) => (target.bomId && b.id === target.bomId) || (b.modelId === target.modelId && b.code === target.materialCode)
+        );
+        if (linkedBom) {
+          linkedBom.stock = Math.max(0, Number(linkedBom.stock || 0) - addedQty);
+          await persistDoc("piptrack_bom_materials", linkedBom);
+        }
+        await deleteDocCloud("piptrack_mo_list", target.id);
+      }
+
+      const idsToRemove = new Set(grp.items.map((x) => x.id));
+      state.moList = state.moList.filter((item) => !idsToRemove.has(item.id));
+      closeMoMaterialsModal();
+      renderAll();
+      showActionToast(`MO ${grp.moNumber} (${grp.modelName}) berhasil dihapus`, "info");
+    };
+  }
+
+  modal.classList.remove("hidden");
+}
+
+function closeMoMaterialsModal() {
+  activeMoModalGroupKey = null;
+  document.getElementById("mo-materials-modal")?.classList.add("hidden");
+}
+
+function renderMoList() {
+  const container = document.getElementById("mo-grouped-list");
+  if (!container) return;
+  const filterDate = document.getElementById("mo-filter-date")?.value || "";
+  const clearBtn = document.getElementById("mo-clear-date-btn");
+  if (clearBtn) {
+    if (filterDate) clearBtn.classList.remove("hidden");
+    else clearBtn.classList.add("hidden");
+  }
+
+  container.innerHTML = "";
+  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+  const groups = buildMoGroups(rows);
+
+  if (!groups.length) {
+    container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-slate-950/75 border border-slate-800 text-xs text-slate-400">
+      Belum ada data MO terdaftar${filterDate ? ` pada tanggal ${escapeHtml(filterDate)}` : ""}.
+    </div>`;
+    return;
+  }
+
+  // Group compact MO cards by Model so user sees MO per Model cleanly without a long material table
+  const byModel = new Map();
+  groups.forEach((grp) => {
+    const mKey = grp.modelName || grp.modelId || "Umum";
+    if (!byModel.has(mKey)) byModel.set(mKey, []);
+    byModel.get(mKey).push(grp);
+  });
+
+  byModel.forEach((modelGroups, modelName) => {
+    const modelSection = document.createElement("div");
+    modelSection.className = "rounded-2xl bg-slate-950/90 border border-slate-800/90 overflow-hidden shadow-md";
+
+    const moRowsHtml = modelGroups
+      .map(
+        (grp) => `
+        <div class="p-3.5 sm:px-4 flex items-center justify-between gap-3 border-t border-slate-800/80 first:border-t-0 hover:bg-slate-900/60 transition">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-mono text-xs sm:text-sm font-extrabold text-sky-300">${escapeHtml(grp.moNumber)}</span>
+              <span class="text-[11px] font-mono text-slate-400">${escapeHtml(grp.date)}</span>
+              <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold text-[11px]">
+                Target: ${grp.targetUnits.toLocaleString("id-ID")} unit
+              </span>
+            </div>
+            ${grp.note ? `<p class="text-[11px] text-slate-400 truncate">${escapeHtml(grp.note)}</p>` : ""}
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" data-open-mo-group="${escapeHtml(grp.groupKey)}"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/35 text-xs font-bold transition">
+              <span>Buka</span>
+              <span class="px-1.5 py-0.2 rounded-md bg-sky-500/20 text-[10px] font-mono text-cyan-200">${grp.items.length}</span>
+            </button>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    modelSection.innerHTML = `
+      <div class="px-4 py-2.5 bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
+          <h4 class="text-xs sm:text-sm font-extrabold text-white tracking-tight">Model ${escapeHtml(modelName)}</h4>
+        </div>
+        <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+          ${modelGroups.length} MO
+        </span>
+      </div>
+      <div>${moRowsHtml}</div>
+    `;
+    container.appendChild(modelSection);
+  });
+
+  container.querySelectorAll("[data-open-mo-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gKey = btn.getAttribute("data-open-mo-group");
+      openMoMaterialsModal(gKey);
     });
   });
 }
@@ -2688,8 +2851,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Simpan Gambar Laporan Bertema PipTrack (Tanpa Banner Abu-Abu OS):</strong> Menyimpan gambar PNG/JPG kini langsung membuka Share Sheet Galeri atau pratinjau modal bertema PipTrack sehingga tidak lagi memunculkan banner abu-abu <em>"File downloaded"</em> di atas layar.</li>
-      <li><strong>Stok & Progres Produksi per MO:</strong> Rincian per MO beserta tanda centang selesai (✓), pemotongan otomatis berurutan per MO, serta penguncian produksi bila material belum diterima atau masih ada reject.</li>
+      <li><strong>Daftar MO Ringkas per Model:</strong> Pada menu <em>MO List / Material Datang</em>, daftar panjang per baris material kini diringkas menjadi daftar <strong>Nomor MO per Model</strong> saja agar jauh lebih pendek dan rapi.</li>
+      <li><strong>Tombol "Buka" Rincian Material MO:</strong> Klik tombol <strong>Buka</strong> pada salah satu Nomor MO untuk melihat rincian kode & jumlah material di dalam jendela pop-up (lengkap dengan tombol hapus per material maupun hapus seluruh MO).</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -3490,6 +3653,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
+  document.getElementById("mo-clear-date-btn")?.addEventListener("click", () => {
+    document.getElementById("mo-filter-date").value = "";
+    renderMoList();
+  });
+  document.getElementById("close-mo-modal-btn")?.addEventListener("click", closeMoMaterialsModal);
+  document.getElementById("mo-modal-done-btn")?.addEventListener("click", closeMoMaterialsModal);
+  document.getElementById("mo-materials-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "mo-materials-modal") closeMoMaterialsModal();
+  });
 
   document.getElementById("prod-to-reject-btn")?.addEventListener("click", () => switchTab("rejects"));
   document.getElementById("reject-model-select")?.addEventListener("change", updateRejectDependentDropdowns);
