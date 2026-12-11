@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.6";
+const APP_VERSION = "3.2.7";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1419,6 +1419,34 @@ function renderModels() {
   renderMoMaterialDropdown();
   renderRejectSelectors();
   syncPrevStockFromSelectedModel();
+}
+
+function buildMoPrefixFromDate(dateStr) {
+  const clean = String(dateStr || todayISO()).trim();
+  const parts = clean.split("-");
+  if (parts.length === 3 && parts[0].length >= 4) {
+    const yy = parts[0].slice(-2);
+    const mm = parts[1].padStart(2, "0");
+    const dd = parts[2].padStart(2, "0");
+    return `SCDDYN${yy}${mm}${dd}`;
+  }
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  return `SCDDYN${yy}${mm}${dd}`;
+}
+
+function syncMoNumberPreview() {
+  const dateVal = document.getElementById("mo-date")?.value || todayISO();
+  const prefix = buildMoPrefixFromDate(dateVal);
+  const prefixEl = document.getElementById("mo-prefix-display");
+  const suffixEl = document.getElementById("mo-suffix");
+  const hiddenEl = document.getElementById("mo-number");
+  if (prefixEl) prefixEl.textContent = prefix;
+  const suffix = String(suffixEl?.value || "").trim().toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
+  if (suffixEl && suffixEl.value !== suffix) suffixEl.value = suffix;
+  if (hiddenEl) hiddenEl.value = suffix ? `${prefix}${suffix}` : "";
 }
 
 function getMoTargetMaterials() {
@@ -2851,8 +2879,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Daftar MO Ringkas per Model:</strong> Pada menu <em>MO List / Material Datang</em>, daftar panjang per baris material kini diringkas menjadi daftar <strong>Nomor MO per Model</strong> saja agar jauh lebih pendek dan rapi.</li>
-      <li><strong>Tombol "Buka" Rincian Material MO:</strong> Klik tombol <strong>Buka</strong> pada salah satu Nomor MO untuk melihat rincian kode & jumlah material di dalam jendela pop-up (lengkap dengan tombol hapus per material maupun hapus seluruh MO).</li>
+      <li><strong>Prefix Nomor MO Otomatis (SCDDYN + YYMMDD):</strong> Nomor MO otomatis terisi <code>SCDDYN261211</code> mengikuti tanggal MO yang dipilih, dan Anda cukup mengetik 4 digit terakhir (misal <code>0010</code>).</li>
+      <li><strong>Notifikasi Simpan MO Akurat:</strong> Pesan berhasil menyimpan MO kini menampilkan jumlah target produk jadi yang Anda masukkan (misal <code>+333 unit</code>), bukan total akumulasi pecahan seluruh komponen material.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -3228,6 +3256,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const today = todayISO();
   document.getElementById("log-date").value = today;
   document.getElementById("mo-date").value = today;
+  syncMoNumberPreview();
+  document.getElementById("mo-date")?.addEventListener("change", syncMoNumberPreview);
+  document.getElementById("mo-date")?.addEventListener("input", syncMoNumberPreview);
+  document.getElementById("mo-suffix")?.addEventListener("input", syncMoNumberPreview);
   if (document.getElementById("reject-date")) document.getElementById("reject-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
@@ -3590,8 +3622,15 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isSubmittingMo) return;
 
     const submitBtn = e.submitter || document.querySelector("#mo-in-form button[type='submit']");
+    syncMoNumberPreview();
     const date = document.getElementById("mo-date").value || todayISO();
-    const moNumber = document.getElementById("mo-number").value.trim().toUpperCase();
+    const suffix = (document.getElementById("mo-suffix")?.value || "").trim().toUpperCase();
+    if (suffix.length !== 4) {
+      showActionToast("Masukkan 4 digit terakhir Nomor MO terlebih dahulu (contoh: 0010).", "warning");
+      document.getElementById("mo-suffix")?.focus();
+      return;
+    }
+    const moNumber = `${buildMoPrefixFromDate(date)}${suffix}`;
     const moInputQty = Number(document.getElementById("mo-qty").value || 0);
     const note = document.getElementById("mo-note").value.trim();
 
@@ -3637,12 +3676,14 @@ document.addEventListener("DOMContentLoaded", () => {
         await persistDoc("piptrack_mo_list", moEntry);
       }
 
+      if (document.getElementById("mo-suffix")) document.getElementById("mo-suffix").value = "";
+      syncMoNumberPreview();
       document.getElementById("mo-qty").value = "";
       document.getElementById("mo-note").value = "";
       document.getElementById("report-date").value = date;
       renderAll();
       renderMoTargetPreview();
-      showActionToast(`MO ${moNumber} tersimpan (+${totalAddedAll} pcs masuk ke stok material)`);
+      showActionToast(`MO ${moNumber} tersimpan (+${moInputQty.toLocaleString("id-ID")} unit produk jadi · ${targets.length} jenis material terisi)`);
     } finally {
       isSubmittingMo = false;
       if (submitBtn) {
