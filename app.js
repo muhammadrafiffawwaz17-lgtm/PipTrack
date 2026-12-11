@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.4";
+const APP_VERSION = "3.2.5";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -2510,6 +2510,47 @@ function triggerBlobDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 2500);
 }
 
+let currentGalleryModalBlobUrl = null;
+let currentGalleryModalBlob = null;
+let currentGalleryModalFileName = "Laporan_Produksi.jpg";
+let currentGalleryModalExt = "JPG";
+let currentGalleryModalSizeKb = "0";
+
+function closeThemedGalleryModal() {
+  const modal = document.getElementById("report-gallery-modal");
+  if (modal) modal.classList.add("hidden");
+  if (currentGalleryModalBlobUrl) {
+    URL.revokeObjectURL(currentGalleryModalBlobUrl);
+    currentGalleryModalBlobUrl = null;
+  }
+}
+
+function openThemedGalleryModal(blob, fileName, extUpper, sizeKb) {
+  const modal = document.getElementById("report-gallery-modal");
+  const imgEl = document.getElementById("report-gallery-modal-img");
+  const metaEl = document.getElementById("report-gallery-modal-meta");
+  if (!modal || !imgEl) {
+    triggerBlobDownload(blob, fileName);
+    showActionToast(`Gambar laporan (${extUpper}) berhasil disimpan (${sizeKb} KB)!`);
+    return;
+  }
+
+  if (currentGalleryModalBlobUrl) {
+    URL.revokeObjectURL(currentGalleryModalBlobUrl);
+  }
+  currentGalleryModalBlob = blob;
+  currentGalleryModalFileName = fileName;
+  currentGalleryModalExt = extUpper;
+  currentGalleryModalSizeKb = sizeKb;
+  currentGalleryModalBlobUrl = URL.createObjectURL(blob);
+
+  imgEl.src = currentGalleryModalBlobUrl;
+  if (metaEl) {
+    metaEl.textContent = `${fileName} · ${sizeKb} KB (${extUpper})`;
+  }
+  modal.classList.remove("hidden");
+}
+
 async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
   const data = window.__latestReportImageData;
   if (!data) return;
@@ -2536,14 +2577,14 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
 
         const sizeKb = (blob.size / 1024).toFixed(1);
         const lastBaseKey = `piptrack_last_img_dl_${slugTitle}_${data.dateVal || todayISO()}_${ext}`;
-        const alreadyDownloadedToday = localStorage.getItem(lastBaseKey) === "1";
+        const alreadySavedToday = localStorage.getItem(lastBaseKey) === "1";
 
-        if (alreadyDownloadedToday && !skipConfirm) {
+        if (alreadySavedToday && !skipConfirm) {
           const ok = await openThemedConfirm({
             badge: "Simpan Gambar Laporan",
-            title: "Unduh Gambar Laporan Lagi?",
-            message: `Anda sudah mengunduh gambar laporan ${ext.toUpperCase()} untuk tanggal ${data.dateVal || todayISO()}. Unduh file baru (${fileName} · ${sizeKb} KB) ke Galeri?`,
-            confirmText: "Ya, Unduh",
+            title: "Simpan Gambar Laporan Lagi?",
+            message: `Anda sudah menyimpan gambar laporan ${ext.toUpperCase()} untuk tanggal ${data.dateVal || todayISO()}. Siapkan gambar baru (${fileName} · ${sizeKb} KB)?`,
+            confirmText: "Ya, Lanjutkan",
             confirmTone: "cyan"
           });
           if (!ok) {
@@ -2552,9 +2593,29 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
           }
         }
 
-        triggerBlobDownload(blob, fileName);
         localStorage.setItem(lastBaseKey, "1");
-        showActionToast(`Gambar laporan (${ext.toUpperCase()}) berhasil disimpan (${sizeKb} KB)!`);
+
+        // Prioritaskan Share Sheet sistem agar gambar langsung tersimpan ke Galeri / WhatsApp tanpa banner abu-abu "File downloaded"
+        const file = new File([blob], fileName, { type: mime });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: data.titleId || "Laporan Produksi Harian"
+            });
+            showActionToast(`Gambar laporan (${ext.toUpperCase()}) siap disimpan ke Galeri / dibagikan (${sizeKb} KB)!`);
+            resolve();
+            return;
+          } catch (err) {
+            if (err && err.name === "AbortError") {
+              resolve();
+              return;
+            }
+          }
+        }
+
+        // Fallback modal bertema PipTrack (Dark Navy & Cyan) — pengguna dapat tekan & tahan gambar untuk Simpan ke Galeri tanpa memunculkan notifikasi abu-abu Android
+        openThemedGalleryModal(blob, fileName, ext.toUpperCase(), sizeKb);
         resolve();
       },
       mime,
@@ -2564,34 +2625,7 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
 }
 
 async function shareOrSaveReportImage() {
-  const data = window.__latestReportImageData;
-  if (!data) return;
-  const canvas = buildReportCanvas(data);
-  const slugTitle = String(data.titleId || "Laporan_Produksi")
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "") || "Laporan_Produksi";
-  const now = new Date();
-  const timeStamp = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
-  const fileName = `${slugTitle}_${data.dateVal || todayISO()}_${timeStamp}.jpg`;
-
-  canvas.toBlob(async (blob) => {
-    if (!blob) return;
-    const file = new File([blob], fileName, { type: "image/jpeg" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          files: [file],
-          title: data.titleId || "Laporan Produksi Harian"
-        });
-        showActionToast("Gambar laporan siap dibagikan / disimpan ke Galeri!");
-        return;
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-      }
-    }
-    downloadReportAsImage("jpg", true);
-  }, "image/jpeg", 0.96);
+  await downloadReportAsImage("jpg", true);
 }
 
 function renderAll() {
@@ -2654,9 +2688,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Nonaktifkan / Aktifkan Model:</strong> Model yang dinonaktifkan otomatis hilang dari <em>Dashboard</em> maupun <em>Laporan Harian</em> tanpa menghapus data riwayatnya.</li>
-      <li><strong>Pendataan Material Reject (Menu Titik 3):</strong> Laman khusus mencatat jenis material reject, catatan, model, tanggal, nomor MO, tombol <strong>Material Sudah Ditukarkan</strong>, dan hapus data.</li>
-      <li><strong>Stok & Progres Produksi per MO:</strong> Dashboard menampilkan rincian per MO beserta tanda centang selesai (✓), otomatis memotong urut per MO, melimpah ke MO berikutnya jika melebihi target MO sebelumnya, dan mengunci produksi MO jika masih ada material reject yang belum ditukarkan.</li>
+      <li><strong>Simpan Gambar Laporan Bertema PipTrack (Tanpa Banner Abu-Abu OS):</strong> Menyimpan gambar PNG/JPG kini langsung membuka Share Sheet Galeri atau pratinjau modal bertema PipTrack sehingga tidak lagi memunculkan banner abu-abu <em>"File downloaded"</em> di atas layar.</li>
+      <li><strong>Stok & Progres Produksi per MO:</strong> Rincian per MO beserta tanda centang selesai (✓), pemotongan otomatis berurutan per MO, serta penguncian produksi bila material belum diterima atau masih ada reject.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -3684,6 +3717,32 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("download-report-png-btn")?.addEventListener("click", () => downloadReportAsImage("png"));
   document.getElementById("download-report-jpg-btn")?.addEventListener("click", () => downloadReportAsImage("jpg"));
   document.getElementById("share-report-img-btn")?.addEventListener("click", shareOrSaveReportImage);
+
+  document.getElementById("close-gallery-modal-btn")?.addEventListener("click", closeThemedGalleryModal);
+  document.getElementById("report-gallery-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "report-gallery-modal") closeThemedGalleryModal();
+  });
+  document.getElementById("gallery-modal-share-btn")?.addEventListener("click", async () => {
+    if (!currentGalleryModalBlob) return;
+    const file = new File([currentGalleryModalBlob], currentGalleryModalFileName, {
+      type: currentGalleryModalBlob.type || "image/jpeg"
+    });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: "Laporan Produksi PipTrack" });
+        closeThemedGalleryModal();
+        showActionToast(`Gambar laporan (${currentGalleryModalExt}) berhasil dibagikan / disimpan!`);
+        return;
+      } catch (_) {}
+    }
+    showActionToast("Tekan & tahan gambar di atas lalu pilih 'Simpan Gambar' untuk menyimpan ke Galeri.", "info");
+  });
+  document.getElementById("gallery-modal-direct-dl-btn")?.addEventListener("click", () => {
+    if (!currentGalleryModalBlob) return;
+    triggerBlobDownload(currentGalleryModalBlob, currentGalleryModalFileName);
+    closeThemedGalleryModal();
+    showActionToast(`File ${currentGalleryModalExt} (${currentGalleryModalSizeKb} KB) disimpan.`);
+  });
 
   document.getElementById("copy-report-btn").addEventListener("click", async () => {
     const txt = document.getElementById("report-output").value;
