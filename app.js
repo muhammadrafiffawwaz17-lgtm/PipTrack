@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.3.0";
+const APP_VERSION = "3.3.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -2862,6 +2862,7 @@ async function shareOrSaveReportImage() {
 function renderAll() {
   enforceImmutableOwnerRole();
   renderKpi();
+  renderDashboardProductionChart();
   renderDailyProgress();
   renderModels();
   renderBomMaterials();
@@ -4030,6 +4031,41 @@ function getDailyActual(date, modelId) {
   }, 0);
 }
 
+function renderDashboardProductionChart() {
+  const host = document.getElementById("dashboard-production-chart");
+  if (!host) return;
+  const targets = Array.isArray(state.dailyTargets) ? state.dailyTargets : [];
+  const logs = Array.isArray(state.logs) ? state.logs : [];
+  const days = [];
+  const today = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+    const dayTargets = targets.filter(t => String(t.date || "") === date);
+    const target = dayTargets.reduce((s,t) => s + Math.max(0, Number(t.target) || 0), 0);
+    const actual = logs.filter(l => String(l.date || "") === date).reduce((s,l) => s + Math.max(0, getEffectiveLogProduction(l)), 0);
+    days.push({ date, label: d.toLocaleDateString("id-ID", { day:"2-digit", month:"short" }), target, actual });
+  }
+  if (!days.some(d => d.target || d.actual)) {
+    host.innerHTML = '<p class="text-xs text-slate-500">Belum ada data grafik. Isi target harian pada halaman Progres Produksi dan catat hasil produksi.</p>';
+    return;
+  }
+  const max = Math.max(1, ...days.map(d => Math.max(d.target,d.actual)));
+  host.innerHTML = days.map(d => {
+    const tw = d.target ? Math.max(1, d.target / max * 100) : 0;
+    const aw = d.actual ? Math.max(1, d.actual / max * 100) : 0;
+    const met = d.target > 0 && d.actual >= d.target;
+    const pct = d.target > 0 ? Math.round(d.actual / d.target * 100) : null;
+    const status = d.target === 0 ? "Target belum diisi" : (met ? `Tercapai ${pct}%` : `Belum tercapai ${pct}%`);
+    const statusClass = d.target === 0 ? "text-slate-500" : (met ? "text-emerald-300" : "text-amber-300");
+    return `<div class="rounded-xl bg-slate-950/55 border border-slate-800/80 p-3 space-y-2">
+      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-slate-200">${d.label}</strong><span class="text-[10px] font-semibold ${statusClass}">${status}</span></div>
+      <div class="space-y-1"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${d.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-slate-500 rounded-full" style="width:${tw}%"></div></div></div>
+      <div class="space-y-1"><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${d.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ${met ? "bg-emerald-400" : "bg-cyan-400"} rounded-full" style="width:${aw}%"></div></div></div>
+    </div>`;
+  }).join("");
+}
+
 function renderDailyProgress() {
   const dateInput = document.getElementById("daily-progress-date");
   const modelSelect = document.getElementById("daily-target-model");
@@ -4068,8 +4104,8 @@ function renderDailyProgress() {
     const status = r.difference >= 0
       ? `Melebihi ${r.difference.toLocaleString("id-ID")} unit`
       : `Kurang ${Math.abs(r.difference).toLocaleString("id-ID")} unit`;
-    const color = r.difference >= 0 ? "bg-emerald-400" : "bg-cyan-400";
-    return `<div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">\n      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-white">${escapeHtml(r.modelName)}</strong><span class="text-[11px] font-bold ${r.difference >= 0 ? "text-emerald-300" : "text-amber-300"}">${r.pct}% · ${r.difference >= 0 ? "Target tercapai" : "Belum tercapai"}</span></div>\n      <div class="space-y-1.5"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${r.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-slate-500" style="width:${targetWidth}%"></div></div><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${r.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${actualWidth}%"></div></div><div class="text-[11px] ${r.difference >= 0 ? "text-emerald-300" : "text-amber-300"}">${status}</div></div>\n    </div>`;
+    const color = r.difference >= 0 ? "bg-emerald-400" : "bg-rose-400";
+    return `<div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">\n      <div class="flex items-center justify-between gap-2"><strong class="text-xs text-white">${escapeHtml(r.modelName)}</strong><span class="text-[11px] font-bold ${r.difference >= 0 ? "text-emerald-300" : "text-rose-300"}">${r.pct}% · ${r.difference >= 0 ? "Target tercapai" : "Belum tercapai"}</span></div>\n      <div class="space-y-1.5"><div class="flex justify-between text-[10px] text-slate-400"><span>Target</span><span>${r.target.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-slate-500" style="width:${targetWidth}%"></div></div><div class="flex justify-between text-[10px] text-slate-400"><span>Aktual</span><span>${r.actual.toLocaleString("id-ID")} unit</span></div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${actualWidth}%"></div></div><div class="text-[11px] ${r.difference >= 0 ? "text-emerald-300" : "text-rose-300"}">${status}</div></div>\n    </div>`;
   }).join("");
 }
 
