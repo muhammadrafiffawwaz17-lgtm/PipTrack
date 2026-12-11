@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.1.3";
+const APP_VERSION = "3.2.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -31,6 +31,7 @@ let state = {
   bomMaterials: [],
   moList: [],
   logs: [],
+  rejects: [],
   ownerProfile: Object.freeze({
     role: "OWNER",
     roleLabel: FIXED_OWNER_ROLE.label,
@@ -43,6 +44,7 @@ const TAB_LABELS = {
   "production-log": "Laporan Produksi",
   materials: "Master Material (BOM)",
   "mo-list": "MO List / Material Datang",
+  rejects: "Material Reject",
   "add-model": "Tambah Model",
   report: "Laporan Harian",
   history: "Riwayat Transaksi",
@@ -348,10 +350,13 @@ function loadLocalState() {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      state.models = Array.isArray(parsed.models) ? parsed.models : [];
+      state.models = Array.isArray(parsed.models)
+        ? parsed.models.map((m) => ({ ...m, active: m.active === false ? false : true }))
+        : [];
       state.bomMaterials = Array.isArray(parsed.bomMaterials) ? parsed.bomMaterials : [];
       state.moList = Array.isArray(parsed.moList) ? parsed.moList : [];
       state.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
+      state.rejects = Array.isArray(parsed.rejects) ? parsed.rejects : [];
     }
   } catch (_) {}
 
@@ -405,6 +410,7 @@ function saveLocalState() {
       bomMaterials: state.bomMaterials,
       moList: state.moList,
       logs: state.logs,
+      rejects: state.rejects,
       ownerRole: "OWNER"
     })
   );
@@ -415,17 +421,24 @@ async function loadCloudData() {
   if (!db || !currentUser) return;
   try {
     const uid = currentUser.uid;
-    const [modelsSnap, bomSnap, moSnap, logsSnap] = await Promise.all([
+    const [modelsSnap, bomSnap, moSnap, logsSnap, rejectsSnap] = await Promise.all([
       db.collection("piptrack_models").where("userId", "==", uid).get(),
       db.collection("piptrack_bom_materials").where("userId", "==", uid).get(),
       db.collection("piptrack_mo_list").where("userId", "==", uid).get(),
-      db.collection("piptrack_logs").where("userId", "==", uid).get()
+      db.collection("piptrack_logs").where("userId", "==", uid).get(),
+      db.collection("piptrack_rejects").where("userId", "==", uid).get()
     ]);
 
-    if (!modelsSnap.empty) state.models = modelsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!modelsSnap.empty) {
+      state.models = modelsSnap.docs.map((d) => {
+        const data = d.data();
+        return { id: d.id, ...data, active: data.active === false ? false : true };
+      });
+    }
     if (!bomSnap.empty) state.bomMaterials = bomSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!moSnap.empty) state.moList = moSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!logsSnap.empty) state.logs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!rejectsSnap.empty) state.rejects = rejectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     saveLocalState();
   } catch (err) {
     console.warn("Gagal membaca data cloud, memakai cache lokal:", err);
@@ -490,6 +503,176 @@ function calculateProduction(todayStock, shipped, damaged, prevStock) {
   return Number(todayStock || 0) + Number(shipped || 0) + Number(damaged || 0) - Number(prevStock || 0);
 }
 
+
+function isModelActive(m) {
+  return m && m.active !== false;
+}
+
+function getActiveModels() {
+  return state.models.filter(isModelActive);
+}
+
+function getEffectiveLogProduction(l) {
+  return Math.max(
+    0,
+    l && l.manualOverride !== null && l.manualOverride !== undefined
+      ? Number(l.manualOverride)
+      : Number(l?.production || 0)
+  );
+}
+
+// Compute ordered MO queues per model with per-MO target, produced, remaining, finished goods stock, material stocks, and active reject blocker
+function computePerMoLedger() {
+  const moBuckets = new Map();
+
+  // Preserve chronological order of MO creation (oldest MO first so production deducts MO #1, then overflows to MO #2)
+  const orderedMoEntries = [...state.moList].reverse();
+  orderedMoEntries.forEach((entry, idx) => {
+    const moNum = String(entry.moNumber || entry.id || `MO-${idx + 1}`).trim();
+    const mKey = String(entry.modelId || entry.modelName || "");
+    const bucketKey = `${mKey}__${moNum}`;
+    const targetUnits = getMoProductTargetUnits(entry);
+
+    if (!moBuckets.has(bucketKey)) {
+      moBuckets.set(bucketKey, {
+        bucketKey,
+        moNumber: moNum,
+        date: entry.date || "",
+        modelId: entry.modelId,
+        modelName: entry.modelName,
+        note: entry.note || "",
+        targetUnits: targetUnits,
+        producedUnits: 0,
+        remainingUnits: targetUnits,
+        completed: false,
+        materials: [],
+        activeRejects: []
+      });
+    } else {
+      const b = moBuckets.get(bucketKey);
+      if (targetUnits > b.targetUnits) {
+        b.targetUnits = targetUnits;
+        b.remainingUnits = targetUnits;
+      }
+      if (!b.note && entry.note) b.note = entry.note;
+    }
+
+    const bucket = moBuckets.get(bucketKey);
+    const ratio = Math.max(1, Number(entry.usagePerUnit || 1));
+    const receivedQty = Number(entry.qty || 0);
+    const existingMat = bucket.materials.find(
+      (mat) => (entry.bomId && mat.bomId === entry.bomId) || mat.code === entry.materialCode
+    );
+    if (existingMat) {
+      existingMat.receivedQty += receivedQty;
+      existingMat.remainingQty += receivedQty;
+    } else {
+      bucket.materials.push({
+        bomId: entry.bomId,
+        code: entry.materialCode,
+        name: entry.materialName,
+        usagePerUnit: ratio,
+        receivedQty,
+        usedQty: 0,
+        remainingQty: receivedQty
+      });
+    }
+  });
+
+  // Group MO buckets by modelId/modelName
+  const byModel = new Map();
+  moBuckets.forEach((b) => {
+    const mObj = state.models.find((m) => m.id === b.modelId || m.name === b.modelName);
+    const mKey = mObj ? mObj.id : (b.modelId || b.modelName);
+    if (!byModel.has(mKey)) byModel.set(mKey, []);
+    byModel.get(mKey).push(b);
+  });
+
+  // Allocate production logs chronologically across each model's MO queue (overflowing to next MO automatically)
+  const orderedLogs = [...state.logs].reverse();
+  const logsByModel = new Map();
+  orderedLogs.forEach((l) => {
+    const mObj = state.models.find((m) => m.id === l.modelId || m.name === l.modelName);
+    const mKey = mObj ? mObj.id : (l.modelId || l.modelName);
+    if (!logsByModel.has(mKey)) logsByModel.set(mKey, []);
+    logsByModel.get(mKey).push(l);
+  });
+
+  byModel.forEach((queue, mKey) => {
+    const mLogs = logsByModel.get(mKey) || [];
+    let totalProdPool = mLogs.reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
+
+    queue.forEach((mo, idx) => {
+      const canConsume =
+        idx === queue.length - 1
+          ? totalProdPool
+          : Math.min(totalProdPool, Math.max(0, mo.targetUnits));
+      const allocated = Math.min(canConsume, Math.max(0, mo.targetUnits));
+      mo.producedUnits = allocated;
+      mo.remainingUnits = Math.max(0, mo.targetUnits - allocated);
+      mo.completed = mo.targetUnits > 0 && mo.producedUnits >= mo.targetUnits;
+      totalProdPool = Math.max(0, totalProdPool - allocated);
+
+      // Deduct per-MO material stock according to allocated units on this MO
+      mo.materials.forEach((mat) => {
+        const used = allocated * Math.max(1, Number(mat.usagePerUnit || 1));
+        mat.usedQty = used;
+        mat.remainingQty = Math.max(0, mat.receivedQty - used);
+      });
+    });
+  });
+
+  // Attach unexchanged (active) material rejects to their respective MO
+  (state.rejects || []).forEach((r) => {
+    if (r.exchanged) return;
+    const mObj = state.models.find((m) => m.id === r.modelId || m.name === r.modelName);
+    const mKey = mObj ? mObj.id : (r.modelId || r.modelName);
+    const queue = byModel.get(mKey) || [];
+    const targetMo = queue.find((mo) => mo.moNumber === r.moNumber);
+    if (targetMo) {
+      targetMo.activeRejects.push(r);
+    }
+  });
+
+  return byModel;
+}
+
+// Simulate how a candidate production quantity would allocate across active MOs for a model
+function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
+  const ledger = computePerMoLedger();
+  const queue = ledger.get(modelId) || [];
+  const activeQueue = queue.filter((mo) => !mo.completed);
+  const blockedMo = activeQueue.find((mo) => mo.activeRejects && mo.activeRejects.length > 0) || null;
+
+  let pool = Math.max(0, Number(candidateUnits || 0));
+  const allocations = [];
+
+  for (let i = 0; i < activeQueue.length; i++) {
+    const mo = activeQueue[i];
+    const take = i === activeQueue.length - 1 ? pool : Math.min(pool, mo.remainingUnits);
+    if (take > 0 || i === 0) {
+      allocations.push({
+        moNumber: mo.moNumber,
+        targetUnits: mo.targetUnits,
+        alreadyProduced: mo.producedUnits,
+        remainingBefore: mo.remainingUnits,
+        allocatedNow: take,
+        willComplete: mo.remainingUnits > 0 && take >= mo.remainingUnits,
+        overflowToNext: i < activeQueue.length - 1 && pool > mo.remainingUnits,
+        activeRejects: mo.activeRejects || []
+      });
+    }
+    pool = Math.max(0, pool - take);
+  }
+
+  return {
+    queue,
+    activeQueue,
+    blockedMo,
+    allocations
+  };
+}
+
 function updateFormulaAndBomPreview() {
   const modelId = document.getElementById("log-model-select").value;
   const prev = Number(document.getElementById("log-prev-stock").value || 0);
@@ -498,6 +681,63 @@ function updateFormulaAndBomPreview() {
   const damaged = Number(document.getElementById("log-damaged").value || 0);
   const prod = calculateProduction(today, shipped, damaged, prev);
   document.getElementById("calc-production").textContent = prod;
+
+  // Update Per-MO Allocation & Reject Blocker Box
+  const moBox = document.getElementById("prod-mo-allocation-box");
+  const moPreviewEl = document.getElementById("prod-mo-allocation-preview");
+  const submitBtn = document.getElementById("submit-daily-log-btn");
+  const sim = simulateMoAllocationForModel(modelId, Math.max(0, prod));
+
+  if (moPreviewEl && moBox) {
+    if (!sim.queue.length) {
+      moBox.className = "p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2";
+      moPreviewEl.innerHTML = `<p class="text-slate-400">Belum ada MO aktif untuk model ini. Input MO di menu <strong>MO List / Material Datang</strong>.</p>`;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
+      }
+    } else if (sim.blockedMo) {
+      const rejList = sim.blockedMo.activeRejects
+        .map((r) => `<span class="font-mono text-rose-200">[${escapeHtml(r.materialCode)}] ${escapeHtml(r.materialName)} (${r.qty} pcs)</span>`)
+        .join(", ");
+      moBox.className = "p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/60 space-y-2";
+      moPreviewEl.innerHTML = `
+        <div class="flex items-start gap-2 text-rose-200">
+          <span class="font-extrabold text-rose-400">⛔ PRODUKSI DIKUNCI:</span>
+          <span>MO <strong class="font-mono text-white">${escapeHtml(sim.blockedMo.moNumber)}</strong> memiliki material reject yang belum ditukarkan (${rejList}). Tukarkan material di menu <strong>Material Reject</strong> terlebih dahulu.</span>
+        </div>
+      `;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add("opacity-45", "cursor-not-allowed");
+      }
+    } else {
+      moBox.className = "p-3.5 rounded-xl bg-slate-950/90 border border-sky-500/35 space-y-2";
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
+      }
+      if (!sim.allocations.length) {
+        moPreviewEl.innerHTML = `<p class="text-emerald-300 font-semibold">✓ Semua target MO untuk model ini sudah selesai 100%!</p>`;
+      } else {
+        moPreviewEl.innerHTML = sim.allocations
+          .map((al, i) => {
+            const nextNote =
+              al.overflowToNext && sim.allocations[i + 1]
+                ? ` <span class="text-amber-300 font-semibold">→ Kelebihan otomatis masuk ke MO ${escapeHtml(sim.allocations[i + 1].moNumber)}</span>`
+                : "";
+            const doneBadge = al.willComplete
+              ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">✓ Selesai</span>`
+              : "";
+            return `<div class="flex flex-wrap items-center justify-between gap-1.5 py-1 border-b border-slate-800/70 last:border-b-0">
+              <span>MO <strong class="font-mono text-sky-300">${escapeHtml(al.moNumber)}</strong> (Sisa target: ${al.remainingBefore}/${al.targetUnits} unit)${doneBadge}${nextNote}</span>
+              <span class="font-mono text-xs text-emerald-300 font-bold">Terpotong: ${al.allocatedNow} unit</span>
+            </div>`;
+          })
+          .join("");
+      }
+    }
+  }
 
   const previewEl = document.getElementById("bom-deduction-preview");
   const modelBoms = state.bomMaterials.filter((b) => b.modelId === modelId);
@@ -569,67 +809,31 @@ function getMoProductTargetUnits(m) {
 }
 
 function renderKpi() {
-  const totalModels = state.models.length;
-  const totalMatTypes = state.bomMaterials.length;
+  const activeModels = getActiveModels();
+  const activeIds = new Set(activeModels.map((m) => m.id));
+  const totalModels = activeModels.length;
+  const totalMatTypes = state.bomMaterials.filter((b) => activeIds.has(b.modelId)).length;
   const todayStr = todayISO();
 
   const todayProd = state.logs
-    .filter((l) => l.date === todayStr)
-    .reduce((acc, l) => {
-      const val =
-        l.manualOverride !== null && l.manualOverride !== undefined
-          ? Number(l.manualOverride)
-          : Number(l.production || 0);
-      return acc + val;
-    }, 0);
+    .filter((l) => l.date === todayStr && activeIds.has(l.modelId))
+    .reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
 
-  const seenMoModel = new Map();
-  state.moList.forEach((m) => {
-    const key = `${String(m.moNumber || m.id)}__${String(m.modelId || m.modelName)}`;
-    const units = getMoProductTargetUnits(m);
-    if (!seenMoModel.has(key) || units > seenMoModel.get(key).units) {
-      seenMoModel.set(key, {
-        modelId: m.modelId,
-        modelName: m.modelName,
-        units
-      });
-    }
-  });
-
-  const moTargetByModel = new Map();
+  const ledger = computePerMoLedger();
   let totalMoTargetUnits = 0;
-  seenMoModel.forEach((entry) => {
-    totalMoTargetUnits += entry.units;
-    const mKey = entry.modelId || entry.modelName;
-    moTargetByModel.set(mKey, (moTargetByModel.get(mKey) || 0) + entry.units);
-  });
-
-  const producedByModel = new Map();
-  state.logs.forEach((l) => {
-    const val = Math.max(
-      0,
-      l.manualOverride !== null && l.manualOverride !== undefined
-        ? Number(l.manualOverride)
-        : Number(l.production || 0)
-    );
-    const mKey = l.modelId || l.modelName;
-    producedByModel.set(mKey, (producedByModel.get(mKey) || 0) + val);
-  });
 
   const unproducedListEl = document.getElementById("kpi-unproduced-per-model");
   if (unproducedListEl) {
-    const modelKeys = new Set([...moTargetByModel.keys(), ...producedByModel.keys()]);
-    if (!modelKeys.size) {
-      unproducedListEl.innerHTML = `<p class="text-slate-500 text-[11px]">Belum ada target MO</p>`;
+    if (!activeModels.length) {
+      unproducedListEl.innerHTML = `<p class="text-slate-500 text-[11px]">Tidak ada model aktif</p>`;
     } else {
-      const itemsHtml = Array.from(modelKeys).map((mKey) => {
-        const modelObj = state.models.find((m) => m.id === mKey || m.name === mKey);
-        const labelName = modelObj ? modelObj.name : mKey;
-        const targetUnits = moTargetByModel.get(mKey) || 0;
-        const doneUnits = producedByModel.get(mKey) || 0;
-        const remaining = Math.max(0, targetUnits - doneUnits);
+      const itemsHtml = activeModels.map((m) => {
+        const queue = ledger.get(m.id) || [];
+        const modelTarget = queue.reduce((s, mo) => s + mo.targetUnits, 0);
+        const remaining = queue.reduce((s, mo) => s + mo.remainingUnits, 0);
+        totalMoTargetUnits += modelTarget;
         return `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/70 last:border-b-0">
-          <span class="truncate text-slate-200 font-medium">${escapeHtml(labelName)}</span>
+          <span class="truncate text-slate-200 font-medium">${escapeHtml(m.name)}</span>
           <strong class="font-mono tabular-nums shrink-0 ${remaining > 0 ? "text-amber-300" : "text-emerald-400"}">${remaining.toLocaleString("id-ID")} unit</strong>
         </div>`;
       });
@@ -657,11 +861,15 @@ function renderModels() {
 
   logSelect.innerHTML = "";
   bomSelect.innerHTML = "";
-  moModelFilter.innerHTML = `<option value="ALL">Semua Model</option>`;
+  moModelFilter.innerHTML = `<option value="ALL">Semua Model Aktif</option>`;
   grid.innerHTML = "";
   regTbody.innerHTML = "";
 
-  state.models.forEach((m) => {
+  const activeModels = getActiveModels();
+  const ledger = computePerMoLedger();
+
+  // Populate dropdowns ONLY with active models for Production Log, BOM, and MO entry
+  activeModels.forEach((m) => {
     const opt1 = document.createElement("option");
     opt1.value = m.id;
     opt1.textContent = `${m.name} · ${m.line || "Umum"} [Siklus #${m.cycle || 1}]`;
@@ -676,18 +884,68 @@ function renderModels() {
     opt3.value = m.id;
     opt3.textContent = m.name;
     moModelFilter.appendChild(opt3);
+  });
 
+  if (!activeModels.length) {
+    grid.innerHTML = `<div class="col-span-full p-6 text-center rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-400">
+      Tidak ada model aktif yang ditampilkan. Aktifkan model di menu <strong>Tambah Model</strong>.
+    </div>`;
+  }
+
+  // Render Dashboard Per-MO Stock & Progress Cards (Active Models Only)
+  activeModels.forEach((m) => {
     const modelBoms = state.bomMaterials.filter((b) => b.modelId === m.id);
-    const bomHtml = modelBoms.length
-      ? modelBoms
-          .map(
-            (b) => `<div class="flex items-center justify-between text-[11px] py-1 border-b border-slate-800/70 last:border-b-0">
-              <span class="truncate pr-2"><span class="font-mono text-indigo-300">${escapeHtml(b.code)}</span> · ${escapeHtml(b.name)} <span class="text-amber-300">(${b.usagePerUnit}x)</span></span>
-              <strong class="font-mono ${Number(b.stock) <= 10 ? "text-rose-400" : "text-cyan-300"} shrink-0">${Number(b.stock || 0)} pcs</strong>
-            </div>`
-          )
+    const moQueue = ledger.get(m.id) || [];
+
+    const moListHtml = moQueue.length
+      ? moQueue
+          .map((mo) => {
+            const hasReject = mo.activeRejects && mo.activeRejects.length > 0;
+            const checkIcon = mo.completed
+              ? `<span title="MO Selesai" class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 shrink-0 shadow-sm shadow-emerald-500/20">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                </span>`
+              : hasReject
+              ? `<span title="Tertahan Material Reject" class="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold shrink-0">
+                  ⛔ Reject
+                </span>`
+              : `<span class="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/35 text-sky-300 text-[10px] font-bold shrink-0">
+                  Sisa: ${mo.remainingUnits}
+                </span>`;
+
+            const matRowsHtml = mo.materials.length
+              ? mo.materials
+                  .map(
+                    (mat) => `<div class="flex items-center justify-between text-[11px] py-0.5 text-slate-300">
+                      <span class="truncate pr-2"><span class="font-mono text-indigo-300">${escapeHtml(mat.code)}</span> · ${escapeHtml(mat.name)}</span>
+                      <strong class="font-mono ${mat.remainingQty <= 5 ? "text-rose-400" : "text-cyan-300"} shrink-0">${mat.remainingQty}/${mat.receivedQty} pcs</strong>
+                    </div>`
+                  )
+                  .join("")
+              : `<p class="text-[10px] text-slate-500 italic">Tidak ada rincian material pada MO ini</p>`;
+
+            return `<div class="p-2.5 rounded-xl bg-slate-900/95 border ${mo.completed ? "border-emerald-500/40" : hasReject ? "border-rose-500/45" : "border-slate-800"} space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono text-xs font-extrabold text-sky-300">${escapeHtml(mo.moNumber)}</span>
+                    <span class="text-[10px] text-slate-400 font-mono">(${mo.date || "-"})</span>
+                  </div>
+                  <p class="text-[11px] text-slate-300 font-mono">
+                    Produksi MO: <strong class="text-white">${mo.producedUnits}</strong> / ${mo.targetUnits} unit
+                  </p>
+                </div>
+                ${checkIcon}
+              </div>
+              <div class="pt-1 border-t border-slate-800/80 space-y-0.5">
+                ${matRowsHtml}
+              </div>
+            </div>`;
+          })
           .join("")
-      : `<p class="text-[11px] text-slate-500 italic">Belum ada material BOM terdaftar</p>`;
+      : `<div class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800/80 text-[11px] text-slate-400">
+          Belum ada MO untuk model ini. Tambahkan MO di menu <strong>MO List</strong>.
+        </div>`;
 
     const tile = document.createElement("div");
     tile.className = "bg-slate-950/90 border border-slate-800/90 hover:border-cyan-500/35 rounded-2xl p-4 flex flex-col justify-between gap-3 transition";
@@ -696,23 +954,27 @@ function renderModels() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <p class="font-bold text-white text-sm">${escapeHtml(m.name)}</p>
-            <p class="text-[11px] text-slate-400">${escapeHtml(m.line || "Line Umum")} · Siklus #${m.cycle || 1}</p>
+            <p class="text-[11px] text-slate-400">${escapeHtml(m.line || "Line Umum")} · Siklus #${m.cycle || 1} · ${modelBoms.length} BOM</p>
           </div>
           <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold shrink-0">
             Jadi: ${Number(m.currentStock || 0)}
           </span>
         </div>
 
-        <div class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800/80 space-y-1">
-          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sisa Stok Material (${modelBoms.length} Jenis)</p>
-          ${bomHtml}
+        <div class="space-y-2">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Stok & Progres per MO (${moQueue.length} MO)</p>
+          ${moListHtml}
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5">
+      <div class="flex items-center gap-1.5 flex-wrap pt-1">
         <button type="button" data-reset-id="${m.id}"
           class="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-cyan-500/15 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-xs font-semibold transition">
           ▷ Siklus
+        </button>
+        <button type="button" data-toggle-model="${m.id}"
+          class="py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs font-semibold transition">
+          Nonaktifkan
         </button>
         <button type="button" data-edit-model="${m.id}"
           class="py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-amber-500/20 text-amber-300 border border-slate-800 hover:border-amber-500/40 text-xs font-semibold transition">
@@ -725,16 +987,34 @@ function renderModels() {
       </div>
     `;
     grid.appendChild(tile);
+  });
+
+  // Render ALL Models (Active & Deactivated) in Registered Models Table
+  state.models.forEach((m) => {
+    const modelBoms = state.bomMaterials.filter((b) => b.modelId === m.id);
+    const active = isModelActive(m);
+    const statusBadge = active
+      ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 text-[11px] font-bold">● Aktif</span>`
+      : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[11px] font-bold">○ Nonaktif</span>`;
+
+    const toggleBtnLabel = active ? "Nonaktifkan" : "Aktifkan";
+    const toggleBtnClass = active
+      ? "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+      : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/35";
 
     const row = document.createElement("tr");
-    row.className = "hover:bg-slate-800/40 transition";
+    row.className = active ? "hover:bg-slate-800/40 transition" : "bg-slate-950/60 opacity-75 hover:opacity-100 transition";
     row.innerHTML = `
       <td class="py-2.5 px-3 font-semibold text-white">${escapeHtml(m.name)}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">${statusBadge}</td>
       <td class="py-2.5 px-3 text-slate-300">${escapeHtml(m.line || "Line Umum")}</td>
       <td class="py-2.5 px-3 text-cyan-300 font-semibold">#${m.cycle || 1}</td>
       <td class="py-2.5 px-3 text-indigo-300 font-semibold">${modelBoms.length} jenis material</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${Number(m.currentStock || 0)} unit</td>
       <td class="py-2.5 px-3 whitespace-nowrap space-x-1.5">
+        <button type="button" data-toggle-model="${m.id}" class="text-xs px-2.5 py-1 rounded-lg border font-semibold transition ${toggleBtnClass}">
+          ${toggleBtnLabel}
+        </button>
         <button type="button" data-edit-model="${m.id}" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold transition">
           Edit
         </button>
@@ -746,9 +1026,11 @@ function renderModels() {
     regTbody.appendChild(row);
   });
 
-  if (prevSelectedLog && state.models.some((m) => m.id === prevSelectedLog)) logSelect.value = prevSelectedLog;
-  if (prevSelectedBom && state.models.some((m) => m.id === prevSelectedBom)) bomSelect.value = prevSelectedBom;
-  if (prevSelectedMoFilter) moModelFilter.value = prevSelectedMoFilter;
+  if (prevSelectedLog && activeModels.some((m) => m.id === prevSelectedLog)) logSelect.value = prevSelectedLog;
+  if (prevSelectedBom && activeModels.some((m) => m.id === prevSelectedBom)) bomSelect.value = prevSelectedBom;
+  if (prevSelectedMoFilter && (prevSelectedMoFilter === "ALL" || activeModels.some((m) => m.id === prevSelectedMoFilter))) {
+    moModelFilter.value = prevSelectedMoFilter;
+  }
 
   grid.querySelectorAll("[data-reset-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -762,12 +1044,34 @@ function renderModels() {
     });
   });
 
+  document.querySelectorAll("[data-toggle-model]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-toggle-model");
+      const target = state.models.find((item) => item.id === id);
+      if (!target) return;
+      const nextActive = !isModelActive(target);
+      target.active = nextActive;
+      await persistDoc("piptrack_models", target);
+      renderAll();
+      showActionToast(
+        nextActive
+          ? `Model "${target.name}" diaktifkan kembali`
+          : `Model "${target.name}" dinonaktifkan (disembunyikan dari Dashboard & Laporan)`,
+        "info"
+      );
+    });
+  });
+
   document.querySelectorAll("[data-del-model]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-del-model");
       const target = state.models.find((item) => item.id === id);
       if (!target) return;
-      const ok = confirm(`Hapus model "${target.name}"? Material BOM yang terhubung ke model ini juga akan ikut dihapus.`);
+      const ok = await openThemedConfirm({
+        badge: "Konfirmasi Hapus Model",
+        title: `Hapus Model "${target.name}"?`,
+        message: `Model "${target.name}" beserta seluruh daftar material BOM yang terhubung akan dihapus permanen.`
+      });
       if (!ok) return;
 
       const linkedBoms = state.bomMaterials.filter((b) => b.modelId === id);
@@ -779,6 +1083,7 @@ function renderModels() {
         await deleteDocCloud("piptrack_bom_materials", b.id);
       }
       renderAll();
+      showActionToast(`Model "${target.name}" berhasil dihapus`, "info");
     });
   });
 
@@ -796,6 +1101,7 @@ function renderModels() {
   });
 
   renderMoMaterialDropdown();
+  renderRejectSelectors();
   syncPrevStockFromSelectedModel();
 }
 
@@ -1073,6 +1379,190 @@ function renderBomMaterials() {
   });
 
   bindBomActionHandlers(container);
+}
+
+
+function renderRejectSelectors() {
+  const modelSel = document.getElementById("reject-model-select");
+  const moSel = document.getElementById("reject-mo-select");
+  const matSel = document.getElementById("reject-material-select");
+  if (!modelSel || !moSel || !matSel) return;
+
+  const prevModel = modelSel.value;
+  modelSel.innerHTML = "";
+
+  const modelsToUse = getActiveModels().length ? getActiveModels() : state.models;
+  modelsToUse.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = `${m.name} (${m.line || "Umum"})`;
+    modelSel.appendChild(opt);
+  });
+
+  if (prevModel && modelsToUse.some((m) => m.id === prevModel)) {
+    modelSel.value = prevModel;
+  }
+
+  updateRejectDependentDropdowns();
+}
+
+function updateRejectDependentDropdowns() {
+  const modelId = document.getElementById("reject-model-select")?.value;
+  const moSel = document.getElementById("reject-mo-select");
+  const matSel = document.getElementById("reject-material-select");
+  if (!moSel || !matSel) return;
+
+  const prevMo = moSel.value;
+  const prevMat = matSel.value;
+
+  moSel.innerHTML = "";
+  const seenMos = new Map();
+  state.moList
+    .filter((m) => m.modelId === modelId)
+    .forEach((m) => {
+      if (!seenMos.has(m.moNumber)) {
+        seenMos.set(m.moNumber, m.date || "");
+      }
+    });
+
+  if (!seenMos.size) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Belum ada MO pada model ini";
+    moSel.appendChild(opt);
+  } else {
+    seenMos.forEach((dt, moNum) => {
+      const opt = document.createElement("option");
+      opt.value = moNum;
+      opt.textContent = `${moNum} (${dt})`;
+      moSel.appendChild(opt);
+    });
+    if (prevMo && seenMos.has(prevMo)) moSel.value = prevMo;
+  }
+
+  matSel.innerHTML = "";
+  const modelBoms = state.bomMaterials.filter((b) => b.modelId === modelId);
+  if (!modelBoms.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Belum ada material BOM pada model ini";
+    matSel.appendChild(opt);
+  } else {
+    modelBoms.forEach((b) => {
+      const opt = document.createElement("option");
+      opt.value = b.id;
+      opt.textContent = `[${b.code}] ${b.name}`;
+      matSel.appendChild(opt);
+    });
+    if (prevMat && modelBoms.some((b) => b.id === prevMat)) matSel.value = prevMat;
+  }
+}
+
+function renderRejectList() {
+  const container = document.getElementById("reject-cards-list");
+  if (!container) return;
+  const statusFilter = document.getElementById("reject-status-filter")?.value || "ALL";
+  container.innerHTML = "";
+
+  const filtered = (state.rejects || []).filter((r) => {
+    if (statusFilter === "PENDING") return !r.exchanged;
+    if (statusFilter === "EXCHANGED") return !!r.exchanged;
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="col-span-full p-6 text-center rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-400">
+      Belum ada data material reject pada filter ini.
+    </div>`;
+    return;
+  }
+
+  filtered.forEach((r) => {
+    const isExchanged = !!r.exchanged;
+    const card = document.createElement("div");
+    card.className = isExchanged
+      ? "rounded-2xl bg-slate-950/90 border border-emerald-500/35 p-4 flex flex-col justify-between gap-3 transition"
+      : "rounded-2xl bg-rose-950/20 border border-rose-500/45 p-4 flex flex-col justify-between gap-3 transition";
+
+    const statusBadge = isExchanged
+      ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold">✓ Sudah Ditukarkan</span>`
+      : `<span class="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[11px] font-bold">⛔ Belum Ditukarkan (Produksi MO Terkunci)</span>`;
+
+    card.innerHTML = `
+      <div class="space-y-2">
+        <div class="flex items-start justify-between gap-2 flex-wrap">
+          <div>
+            <span class="font-mono text-xs text-slate-400">${escapeHtml(r.date)}</span>
+            <h4 class="text-sm font-extrabold text-white mt-0.5">
+              Model ${escapeHtml(r.modelName)} · <span class="font-mono text-sky-300">${escapeHtml(r.moNumber)}</span>
+            </h4>
+          </div>
+          ${statusBadge}
+        </div>
+
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1 text-xs">
+          <p class="text-slate-200 font-semibold">
+            <span class="font-mono text-indigo-300">[${escapeHtml(r.materialCode)}]</span> ${escapeHtml(r.materialName)}
+            <span class="ml-1.5 font-mono text-amber-300 font-bold">(${Number(r.qty || 1)} pcs)</span>
+          </p>
+          <p class="text-slate-400">Catatan: <span class="text-slate-200">${escapeHtml(r.note || "-")}</span></p>
+          ${isExchanged && r.exchangedAt ? `<p class="text-[11px] text-emerald-300 font-mono">Ditukarkan pada: ${escapeHtml(r.exchangedAt)}</p>` : ""}
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" data-exchange-reject="${escapeHtml(r.id)}"
+          class="flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition ${
+            isExchanged
+              ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+              : "bg-gradient-to-r from-emerald-600 to-cyan-600 hover:brightness-110 text-white border-emerald-400/30 shadow-md shadow-emerald-600/20"
+          }">
+          ${isExchanged ? "Batalkan Status Tukar" : "✓ Material Sudah Ditukarkan"}
+        </button>
+        <button type="button" data-del-reject="${escapeHtml(r.id)}"
+          class="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 text-xs font-bold transition">
+          Hapus
+        </button>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+
+  container.querySelectorAll("[data-exchange-reject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-exchange-reject");
+      const target = state.rejects.find((item) => item.id === id);
+      if (!target) return;
+      target.exchanged = !target.exchanged;
+      target.exchangedAt = target.exchanged ? formatCompactReportTimestamp(todayISO()) : null;
+      await persistDoc("piptrack_rejects", target);
+      renderAll();
+      showActionToast(
+        target.exchanged
+          ? `Material [${target.materialCode}] ditandai SUDAH DITUKARKAN. Produksi MO ${target.moNumber} dibuka kembali!`
+          : `Status penukaran dibatalkan. Produksi MO ${target.moNumber} kembali terkunci.`,
+        target.exchanged ? "success" : "warning"
+      );
+    });
+  });
+
+  container.querySelectorAll("[data-del-reject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-reject");
+      const target = state.rejects.find((item) => item.id === id);
+      if (!target) return;
+      const ok = await openThemedConfirm({
+        badge: "Konfirmasi Hapus Reject",
+        title: `Hapus Data Reject [${target.materialCode}]?`,
+        message: `Data material reject pada Model ${target.modelName} (${target.moNumber}) akan dihapus permanen.`
+      });
+      if (!ok) return;
+      state.rejects = state.rejects.filter((item) => item.id !== id);
+      await deleteDocCloud("piptrack_rejects", id);
+      renderAll();
+      showActionToast("Data material reject berhasil dihapus", "info");
+    });
+  });
 }
 
 function renderMoList() {
@@ -1358,9 +1848,13 @@ function renderReport() {
     allProdByModel.set(mKey, (allProdByModel.get(mKey) || 0) + val);
   });
 
+  const activeModels = getActiveModels();
+  const inactiveModelIds = new Set(state.models.filter((m) => !isModelActive(m)).map((m) => m.id));
+  const inactiveModelNames = new Set(state.models.filter((m) => !isModelActive(m)).map((m) => m.name));
+
   const modelOrder = [];
   const seenModelKeys = new Set();
-  state.models.forEach((m) => {
+  activeModels.forEach((m) => {
     if (!seenModelKeys.has(m.id)) {
       seenModelKeys.add(m.id);
       modelOrder.push({ key: m.id, name: m.name, stock: Number(m.currentStock || 0) });
@@ -1368,6 +1862,7 @@ function renderReport() {
   });
   dayLogs.forEach((l) => {
     const k = l.modelId || l.modelName;
+    if (inactiveModelIds.has(l.modelId) || inactiveModelNames.has(l.modelName)) return;
     if (!seenModelKeys.has(k)) {
       seenModelKeys.add(k);
       modelOrder.push({ key: k, name: l.modelName, stock: Number(l.todayStock || 0) });
@@ -1708,6 +2203,7 @@ function renderAll() {
   renderModels();
   renderBomMaterials();
   renderMoList();
+  renderRejectList();
   renderHistory();
   renderReport();
 }
@@ -1761,8 +2257,9 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Hapus Transaksi & Pemulihan Stok Otomatis:</strong> Kini setiap baris pada <em>Riwayat Transaksi</em> memiliki tombol <strong>Hapus</strong> di kolom paling kiri yang otomatis mengembalikan stok barang jadi maupun seluruh stok material BOM seperti semula.</li>
-      <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username langsung terhubung ke sesi Anda.</li>
+      <li><strong>Nonaktifkan / Aktifkan Model:</strong> Model yang dinonaktifkan otomatis hilang dari <em>Dashboard</em> maupun <em>Laporan Harian</em> tanpa menghapus data riwayatnya.</li>
+      <li><strong>Pendataan Material Reject (Menu Titik 3):</strong> Laman khusus mencatat jenis material reject, catatan, model, tanggal, nomor MO, tombol <strong>Material Sudah Ditukarkan</strong>, dan hapus data.</li>
+      <li><strong>Stok & Progres Produksi per MO:</strong> Dashboard menampilkan rincian per MO beserta tanda centang selesai (✓), otomatis memotong urut per MO, melimpah ke MO berikutnya jika melebihi target MO sebelumnya, dan mengunci produksi MO jika masih ada material reject yang belum ditukarkan.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
@@ -2138,6 +2635,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const today = todayISO();
   document.getElementById("log-date").value = today;
   document.getElementById("mo-date").value = today;
+  if (document.getElementById("reject-date")) document.getElementById("reject-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
   document.getElementById("updating-exit-modal")?.classList.add("hidden");
@@ -2563,6 +3061,55 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
 
+  document.getElementById("prod-to-reject-btn")?.addEventListener("click", () => switchTab("rejects"));
+  document.getElementById("reject-model-select")?.addEventListener("change", updateRejectDependentDropdowns);
+  document.getElementById("reject-status-filter")?.addEventListener("change", renderRejectList);
+
+  document.getElementById("reject-material-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const date = document.getElementById("reject-date").value || todayISO();
+    const modelId = document.getElementById("reject-model-select").value;
+    const moNumber = document.getElementById("reject-mo-select").value;
+    const bomId = document.getElementById("reject-material-select").value;
+    const qty = Math.max(1, Number(document.getElementById("reject-qty").value || 1));
+    const note = document.getElementById("reject-note").value.trim();
+
+    const model = state.models.find((m) => m.id === modelId);
+    const bom = state.bomMaterials.find((b) => b.id === bomId);
+    if (!model || !moNumber || !bom) {
+      showActionToast("Pastikan Model, Nomor MO, dan Material BOM sudah dipilih.", "warning");
+      return;
+    }
+
+    const rejectEntry = {
+      id: "rej-" + Date.now(),
+      date,
+      modelId: model.id,
+      modelName: model.name,
+      moNumber,
+      bomId: bom.id,
+      materialCode: bom.code,
+      materialName: bom.name,
+      qty,
+      note,
+      exchanged: false,
+      exchangedAt: null,
+      userId: getActiveUserId()
+    };
+
+    state.rejects.unshift(rejectEntry);
+    await persistDoc("piptrack_rejects", rejectEntry);
+
+    document.getElementById("reject-qty").value = "1";
+    document.getElementById("reject-note").value = "";
+    renderAll();
+    showActionToast(
+      `Material reject [${bom.code}] pada ${moNumber} dicatat. Produksi ${moNumber} dikunci hingga ditukarkan.`,
+      "warning"
+    );
+  });
+
+
   document.getElementById("log-prev-stock").addEventListener("input", (e) => {
     e.target.dataset.manualEdited = "1";
     updateFormulaAndBomPreview();
@@ -2580,7 +3127,7 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     const modelId = document.getElementById("log-model-select").value;
     const model = state.models.find((m) => m.id === modelId);
-    if (!model) return;
+    if (!model || !isModelActive(model)) return;
 
     const date = document.getElementById("log-date").value || todayISO();
     const prevStock = Number(document.getElementById("log-prev-stock").value || 0);
@@ -2589,6 +3136,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const damaged = Number(document.getElementById("log-damaged").value || 0);
     const production = calculateProduction(todayStock, shipped, damaged, prevStock);
     const effectiveUnits = Math.max(0, production);
+
+    // Check if active MO on this model has an unexchanged material reject
+    const sim = simulateMoAllocationForModel(model.id, effectiveUnits);
+    if (sim.blockedMo) {
+      const rejCodes = sim.blockedMo.activeRejects.map((r) => r.materialCode).join(", ");
+      showActionToast(
+        `Produksi ditolak! MO ${sim.blockedMo.moNumber} memiliki material reject (${rejCodes}) yang belum ditukarkan.`,
+        "warning"
+      );
+      return;
+    }
 
     const modelBoms = state.bomMaterials.filter((b) => b.modelId === model.id);
     const deductions = [];
@@ -2632,7 +3190,15 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("log-damaged").value = "0";
     document.getElementById("report-date").value = date;
     renderAll();
-    showActionToast(`Log produksi ${model.name} (+${production} unit) tersimpan & stok BOM terpotong`);
+    const moSummary = sim.allocations
+      .filter((a) => a.allocatedNow > 0)
+      .map((a) => `${a.moNumber} (${a.allocatedNow} unit${a.willComplete ? " ✓" : ""})`)
+      .join(" → ");
+    showActionToast(
+      moSummary
+        ? `Produksi ${model.name} (+${production} unit) terpotong otomatis ke: ${moSummary}`
+        : `Log produksi ${model.name} (+${production} unit) tersimpan & stok BOM terpotong`
+    );
   });
 
   document.getElementById("report-custom-title-id")?.addEventListener("input", (e) => {
