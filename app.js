@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.1.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -58,14 +58,20 @@ function hideBrandSplash() {
   }, 480);
 }
 
-// Prevent mobile browser pull-to-refresh (dropdown usap layar refresh)
+// Prevent mobile browser pull-to-refresh without blocking normal vertical page scrolling
 function disablePullToRefresh() {
   let startY = 0;
+  let startX = 0;
+  let isAtTopOnStart = false;
+
   document.addEventListener(
     "touchstart",
     (e) => {
       if (e.touches && e.touches.length === 1) {
         startY = e.touches[0].clientY;
+        startX = e.touches[0].clientX;
+        const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+        isAtTopOnStart = scrollTop <= 0;
       }
     },
     { passive: true }
@@ -76,11 +82,20 @@ function disablePullToRefresh() {
     (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const currentY = e.touches[0].clientY;
+      const currentX = e.touches[0].clientX;
       const deltaY = currentY - startY;
+      const deltaX = currentX - startX;
       const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      // Allow scrolling inside explicit scrollable containers, block page-level pull-down refresh
-      const scrollableParent = e.target && e.target.closest(".overflow-y-auto, textarea");
-      if (deltaY > 0 && scrollTop <= 0 && !scrollableParent) {
+      const scrollableParent = e.target && e.target.closest(".overflow-y-auto, .overflow-x-auto, textarea");
+
+      // Only block pull-down gesture when the touch started at the very top (scrollTop === 0) and pulls downward vertically
+      if (
+        isAtTopOnStart &&
+        deltaY > 12 &&
+        Math.abs(deltaY) > Math.abs(deltaX) * 1.2 &&
+        scrollTop <= 0 &&
+        !scrollableParent
+      ) {
         e.preventDefault();
       }
     },
@@ -1713,9 +1728,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Bebas Refresh Tidak Sengaja:</strong> Usap layar ke bawah (pull-to-refresh) dinonaktifkan agar layar tidak ter-refresh mendadak saat digunakan.</li>
-      <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username kini langsung terhubung ke sesi Anda tanpa tertahan.</li>
-      <li><strong>Animasi Pembuka Tema PipTrack:</strong> Layar pembuka kini menampilkan animasi orbit & logo PipTrack sesuai tema aplikasi.</li>
+      <li><strong>Scroll Layar HP Lancar & Responsif:</strong> Perbaikan aturan <code>touch-action: pan-y</code>, <code>overscroll-behavior-y: contain</code>, dan sensor sentuh agar halaman dapat di-scroll naik-turun dengan mulus di HP tanpa memicu pull-to-refresh.</li>
+      <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username langsung terhubung ke sesi Anda.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
