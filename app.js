@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.3";
+const APP_VERSION = "3.2.4";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1445,10 +1445,17 @@ function getMoAddedQtyForMaterial(moQty, usagePerUnit) {
 
 function renderMoTargetPreview() {}
 
-function openThemedConfirm({ badge = "Konfirmasi Hapus Data", title = "Konfirmasi", message = "" }) {
+function openThemedConfirm({
+  badge = "Konfirmasi Hapus Data",
+  title = "Konfirmasi",
+  message = "",
+  confirmText = "Ya, Hapus",
+  confirmTone = "rose"
+}) {
   return new Promise((resolve) => {
     const modal = document.getElementById("app-confirm-modal");
     const badgeEl = document.getElementById("app-confirm-badge");
+    const iconEl = document.getElementById("app-confirm-icon");
     const titleEl = document.getElementById("app-confirm-title");
     const msgEl = document.getElementById("app-confirm-message");
     const okBtn = document.getElementById("app-confirm-ok");
@@ -1459,7 +1466,23 @@ function openThemedConfirm({ badge = "Konfirmasi Hapus Data", title = "Konfirmas
       return;
     }
 
-    if (badgeEl) badgeEl.textContent = badge;
+    if (badgeEl) {
+      badgeEl.textContent = badge;
+      badgeEl.className = confirmTone === "cyan"
+        ? "text-[10px] font-bold uppercase tracking-widest text-cyan-400 block"
+        : "text-[10px] font-bold uppercase tracking-widest text-rose-400 block";
+    }
+    if (iconEl) {
+      iconEl.className = confirmTone === "cyan"
+        ? "w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0 font-extrabold text-base"
+        : "w-10 h-10 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-300 shrink-0 font-extrabold text-base";
+      iconEl.textContent = confirmTone === "cyan" ? "↓" : "!";
+    }
+    okBtn.textContent = confirmText;
+    okBtn.className = confirmTone === "cyan"
+      ? "px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-emerald-500 hover:brightness-110 text-white text-xs font-bold shadow-lg shadow-cyan-600/25 transition"
+      : "px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-rose-500 hover:brightness-110 text-white text-xs font-bold shadow-lg shadow-rose-600/20 transition";
+
     titleEl.textContent = title;
     msgEl.textContent = message;
     modal.classList.remove("hidden");
@@ -2476,7 +2499,18 @@ function renderReportImagePreview() {
   imgEl.src = canvas.toDataURL("image/png");
 }
 
-async function downloadReportAsImage(format = "jpg") {
+function triggerBlobDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2500);
+}
+
+async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
   const data = window.__latestReportImageData;
   if (!data) return;
   const canvas = buildReportCanvas(data);
@@ -2487,30 +2521,77 @@ async function downloadReportAsImage(format = "jpg") {
     .trim()
     .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .replace(/^_+|_+$/g, "") || "Laporan_Produksi";
-  const fileName = `${slugTitle}_${data.dateVal || todayISO()}.${ext}`;
+
+  const now = new Date();
+  const timeStamp = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+  const fileName = `${slugTitle}_${data.dateVal || todayISO()}_${timeStamp}.${ext}`;
 
   await new Promise((resolve) => {
     canvas.toBlob(
-      (blob) => {
+      async (blob) => {
         if (!blob) {
           resolve();
           return;
         }
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        showActionToast(`Gambar laporan (${ext.toUpperCase()}) berhasil diunduh ke Galeri!`);
+
+        const sizeKb = (blob.size / 1024).toFixed(1);
+        const lastBaseKey = `piptrack_last_img_dl_${slugTitle}_${data.dateVal || todayISO()}_${ext}`;
+        const alreadyDownloadedToday = localStorage.getItem(lastBaseKey) === "1";
+
+        if (alreadyDownloadedToday && !skipConfirm) {
+          const ok = await openThemedConfirm({
+            badge: "Simpan Gambar Laporan",
+            title: "Unduh Gambar Laporan Lagi?",
+            message: `Anda sudah mengunduh gambar laporan ${ext.toUpperCase()} untuk tanggal ${data.dateVal || todayISO()}. Unduh file baru (${fileName} · ${sizeKb} KB) ke Galeri?`,
+            confirmText: "Ya, Unduh",
+            confirmTone: "cyan"
+          });
+          if (!ok) {
+            resolve();
+            return;
+          }
+        }
+
+        triggerBlobDownload(blob, fileName);
+        localStorage.setItem(lastBaseKey, "1");
+        showActionToast(`Gambar laporan (${ext.toUpperCase()}) berhasil disimpan (${sizeKb} KB)!`);
         resolve();
       },
       mime,
       0.96
     );
   });
+}
+
+async function shareOrSaveReportImage() {
+  const data = window.__latestReportImageData;
+  if (!data) return;
+  const canvas = buildReportCanvas(data);
+  const slugTitle = String(data.titleId || "Laporan_Produksi")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "Laporan_Produksi";
+  const now = new Date();
+  const timeStamp = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+  const fileName = `${slugTitle}_${data.dateVal || todayISO()}_${timeStamp}.jpg`;
+
+  canvas.toBlob(async (blob) => {
+    if (!blob) return;
+    const file = new File([blob], fileName, { type: "image/jpeg" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: data.titleId || "Laporan Produksi Harian"
+        });
+        showActionToast("Gambar laporan siap dibagikan / disimpan ke Galeri!");
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    downloadReportAsImage("jpg", true);
+  }, "image/jpeg", 0.96);
 }
 
 function renderAll() {
@@ -3602,6 +3683,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("download-report-png-btn")?.addEventListener("click", () => downloadReportAsImage("png"));
   document.getElementById("download-report-jpg-btn")?.addEventListener("click", () => downloadReportAsImage("jpg"));
+  document.getElementById("share-report-img-btn")?.addEventListener("click", shareOrSaveReportImage);
 
   document.getElementById("copy-report-btn").addEventListener("click", async () => {
     const txt = document.getElementById("report-output").value;
