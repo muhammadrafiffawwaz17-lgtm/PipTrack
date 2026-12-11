@@ -4005,3 +4005,53 @@ document.addEventListener("DOMContentLoaded", () => {
     closeDrawer();
   });
 });
+
+
+/* ===== PIPTRACK FULL BACKUP ===== */
+(function addFullBackupButton() {
+  const csvBtn = document.getElementById("export-csv-btn");
+
+  if (!csvBtn || document.getElementById("export-full-backup-btn")) {
+    return;
+  }
+
+  const btn = document.createElement("button");
+  btn.id = "export-full-backup-btn";
+  btn.type = "button";
+  btn.textContent = "Backup Seluruh Data (JSON)";
+  btn.className = csvBtn.className;
+
+  btn.addEventListener("click", function () {
+    const backup = {
+      app: "PipTrack",
+      backupVersion: 1,
+      createdAt: new Date().toISOString(),
+      localStorage: {}
+    };
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      backup.localStorage[key] = localStorage.getItem(key);
+    }
+
+    const blob = new Blob(
+      [JSON.stringify(backup, null, 2)],
+      { type: "application/json" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "PipTrack-Full-Backup.json";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+  });
+
+  csvBtn.insertAdjacentElement("afterend", btn);
+})();
+/* ===== END PIPTRACK FULL BACKUP ===== */
