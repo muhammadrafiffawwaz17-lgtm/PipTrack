@@ -4313,3 +4313,120 @@ document.addEventListener("DOMContentLoaded", () => {
 })();
 /* ===== END PIPTRACK RESTORE BACKUP ===== */
 
+/* ===== PIPTRACK REALTIME SYNC ===== */
+
+var cloudRealtimeUnsubscribers = [];
+var cloudRealtimeUid = null;
+
+function stopCloudRealtimeSync() {
+  cloudRealtimeUnsubscribers.forEach(function (unsubscribe) {
+    try {
+      unsubscribe();
+    } catch (err) {
+      console.warn("Gagal menghentikan realtime sync:", err);
+    }
+  });
+
+  cloudRealtimeUnsubscribers = [];
+  cloudRealtimeUid = null;
+}
+
+function startCloudRealtimeSync() {
+  if (!db || !currentUser || isDemoMode) return;
+
+  var uid = currentUser.uid;
+
+  if (cloudRealtimeUid === uid && cloudRealtimeUnsubscribers.length > 0) {
+    return;
+  }
+
+  stopCloudRealtimeSync();
+  cloudRealtimeUid = uid;
+
+  function listenCollection(collectionName, stateName, transform) {
+    var unsubscribe = db.collection(collectionName)
+      .where("userId", "==", uid)
+      .onSnapshot(function (snapshot) {
+        state[stateName] = snapshot.docs.map(function (doc) {
+          var data = doc.data();
+          var item = { id: doc.id, ...data };
+          return transform ? transform(item) : item;
+        });
+
+        saveLocalState();
+        renderAll();
+      }, function (err) {
+        console.warn("Realtime sync gagal:", collectionName, err);
+      });
+
+    cloudRealtimeUnsubscribers.push(unsubscribe);
+  }
+
+  listenCollection("piptrack_models", "models", function (item) {
+    item.active = item.active === false ? false : true;
+    return item;
+  });
+
+  listenCollection("piptrack_bom_materials", "bomMaterials");
+  listenCollection("piptrack_mo_list", "moList");
+  listenCollection("piptrack_logs", "logs");
+  listenCollection("piptrack_rejects", "rejects");
+
+  var receiptUnsubscribe = db.collection("piptrack_mo_receipts")
+    .where("userId", "==", uid)
+    .onSnapshot(function (snapshot) {
+      var receiptMap = {};
+
+      snapshot.docs.forEach(function (doc) {
+        var data = doc.data();
+
+        if (data && data.key) {
+          receiptMap[data.key] = {
+            received: !!data.received,
+            receivedAt: data.receivedAt || null,
+            partialNotes: data.partialNotes || {}
+          };
+        }
+      });
+
+      state.moReceiptStatus = receiptMap;
+      saveLocalState();
+      renderAll();
+    }, function (err) {
+      console.warn("Realtime status MO gagal:", err);
+    });
+
+  cloudRealtimeUnsubscribers.push(receiptUnsubscribe);
+}
+
+/* ===== END PIPTRACK REALTIME SYNC ===== */
+
+/* ===== AKTIFKAN PIPTRACK REALTIME ===== */
+
+(function connectRealtimeAfterLogin() {
+  function attachRealtimeListener() {
+    if (!auth) {
+      console.warn("Firebase Auth belum siap untuk realtime sync.");
+      return;
+    }
+
+    auth.onAuthStateChanged(function (user) {
+      if (user) {
+        currentUser = user;
+        isDemoMode = false;
+        startCloudRealtimeSync();
+      } else {
+        stopCloudRealtimeSync();
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attachRealtimeListener);
+  } else {
+    attachRealtimeListener();
+  }
+})();
+
+/* ===== END AKTIFKAN PIPTRACK REALTIME ===== */
+
