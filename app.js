@@ -4055,3 +4055,261 @@ document.addEventListener("DOMContentLoaded", () => {
   csvBtn.insertAdjacentElement("afterend", btn);
 })();
 /* ===== END PIPTRACK FULL BACKUP ===== */
+
+
+/* ===== PIPTRACK RESTORE BACKUP ===== */
+(function addFullRestoreButton() {
+  const backupBtn = document.getElementById("export-full-backup-btn");
+
+  if (!backupBtn || document.getElementById("restore-full-backup-btn")) {
+    return;
+  }
+
+  const btn = document.createElement("button");
+  btn.id = "restore-full-backup-btn";
+  btn.type = "button";
+  btn.textContent = "Pulihkan Backup (JSON)";
+  btn.className = backupBtn.className;
+
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = ".json,application/json";
+  fileInput.style.display = "none";
+  document.body.appendChild(fileInput);
+
+  btn.addEventListener("click", () => {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+
+    btn.disabled = true;
+    btn.textContent = "Memeriksa backup...";
+
+    try {
+      if (!db || !auth || !auth.currentUser || isDemoMode) {
+        throw new Error(
+          "Akun Firebase belum terautentikasi. Silakan login ulang dengan internet aktif."
+        );
+      }
+
+      const uid = auth.currentUser.uid;
+
+      if (!currentUser || currentUser.uid !== uid) {
+        throw new Error("Identitas akun Firebase tidak cocok. Login ulang dahulu.");
+      }
+
+      const backup = JSON.parse(await file.text());
+
+      if (
+        backup.app !== "PipTrack" ||
+        !backup.localStorage ||
+        typeof backup.localStorage !== "object"
+      ) {
+        throw new Error("File bukan backup lengkap PipTrack yang valid.");
+      }
+
+      const rawState = backup.localStorage[LOCAL_STORAGE_KEY];
+
+      if (!rawState) {
+        throw new Error("Data utama PipTrack tidak ditemukan dalam backup.");
+      }
+
+      const imported = JSON.parse(rawState);
+
+      const collections = [
+        {
+          name: "piptrack_models",
+          label: "Model",
+          items: imported.models
+        },
+        {
+          name: "piptrack_bom_materials",
+          label: "BOM / Material",
+          items: imported.bomMaterials
+        },
+        {
+          name: "piptrack_mo_list",
+          label: "MO List",
+          items: imported.moList
+        },
+        {
+          name: "piptrack_logs",
+          label: "Catatan Produksi",
+          items: imported.logs
+        },
+        {
+          name: "piptrack_rejects",
+          label: "Reject",
+          items: imported.rejects
+        }
+      ];
+
+      for (const group of collections) {
+        if (!Array.isArray(group.items)) {
+          throw new Error("Struktur data " + group.label + " tidak valid.");
+        }
+
+        for (const item of group.items) {
+          if (
+            !item ||
+            typeof item !== "object" ||
+            !item.id ||
+            String(item.id).includes("/")
+          ) {
+            throw new Error(
+              "Ada data " + group.label + " yang tidak memiliki ID valid."
+            );
+          }
+        }
+      }
+
+      const receipts = imported.moReceiptStatus || {};
+
+      if (typeof receipts !== "object" || Array.isArray(receipts)) {
+        throw new Error("Data status penerimaan MO tidak valid.");
+      }
+
+      const receiptEntries = Object.entries(receipts);
+
+      const summary = collections
+        .map(group => group.label + ": " + group.items.length)
+        .join("\n");
+
+      const confirmed = confirm(
+        "BACKUP PIPTRACK DITEMUKAN\n\n" +
+        summary +
+        "\nStatus penerimaan MO: " + receiptEntries.length +
+        "\n\nData akan ditambahkan ke Firebase.\n" +
+        "Data yang sudah ada tidak akan ditimpa.\n\n" +
+        "Lanjutkan pemulihan?"
+      );
+
+      if (!confirmed) return;
+
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      async function restoreDocuments(collectionName, items) {
+        let batch = db.batch();
+        let batchCount = 0;
+
+        for (const item of items) {
+          const id = String(item.id);
+          const ref = db.collection(collectionName).doc(id);
+          const snapshot = await ref.get();
+
+          if (snapshot.exists) {
+            const existing = snapshot.data() || {};
+
+            if (existing.userId !== uid) {
+              throw new Error(
+                "Konflik kepemilikan data pada ID " + id +
+                ". Pemulihan dihentikan demi keamanan."
+              );
+            }
+
+            skippedCount++;
+            continue;
+          }
+
+          batch.set(ref, {
+            ...item,
+            id: id,
+            userId: uid
+          });
+
+          batchCount++;
+          importedCount++;
+
+          if (batchCount >= 400) {
+            await batch.commit();
+            batch = db.batch();
+            batchCount = 0;
+          }
+        }
+
+        if (batchCount > 0) {
+          await batch.commit();
+        }
+      }
+
+      for (const group of collections) {
+        btn.textContent = "Memulihkan " + group.label + "...";
+
+        await restoreDocuments(
+          group.name,
+          group.items
+        );
+      }
+
+      btn.textContent = "Memulihkan status MO...";
+
+      for (const [key, info] of receiptEntries) {
+        const id = key.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const ref = db.collection("piptrack_mo_receipts").doc(id);
+        const snapshot = await ref.get();
+
+        if (snapshot.exists) {
+          const existing = snapshot.data() || {};
+
+          if (existing.userId !== uid) {
+            throw new Error(
+              "Konflik kepemilikan status MO. Pemulihan dihentikan."
+            );
+          }
+
+          skippedCount++;
+          continue;
+        }
+
+        await ref.set({
+          key,
+          ...info,
+          userId: uid
+        });
+
+        importedCount++;
+      }
+
+      state.models = imported.models;
+      state.bomMaterials = imported.bomMaterials;
+      state.moList = imported.moList;
+      state.logs = imported.logs;
+      state.rejects = imported.rejects;
+      state.moReceiptStatus = receipts;
+
+      saveLocalState();
+
+      await loadCloudData();
+      renderAll();
+
+      alert(
+        "PEMULIHAN SELESAI\n\n" +
+        "Data baru ditambahkan: " + importedCount +
+        "\nData lama yang dipertahankan: " + skippedCount +
+        "\n\nSilakan periksa dashboard PipTrack."
+      );
+
+    } catch (error) {
+      console.error("PipTrack restore error:", error);
+
+      alert(
+        "PEMULIHAN BELUM SELESAI\n\n" +
+        (error.message || "Terjadi kesalahan.") +
+        "\n\nData yang sudah berhasil dikirim tidak otomatis dihapus."
+      );
+
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Pulihkan Backup (JSON)";
+      fileInput.value = "";
+    }
+  });
+
+  backupBtn.insertAdjacentElement("afterend", btn);
+})();
+/* ===== END PIPTRACK RESTORE BACKUP ===== */
+
