@@ -1,14 +1,14 @@
-const APP_VERSION = "3.1.1";
+const APP_VERSION = "3.1.2";
 const CACHE_NAME = "piptrack-cache-v" + APP_VERSION;
 
 const CORE_ASSETS = [
   "./",
-  "./index.html?v=3.1.1",
-  "./app.js?v=3.1.1",
-  "./manifest.json?v=3.1.1",
-  "./icon-192.png?v=3.1.1",
-  "./icon-512.png?v=3.1.1",
-  "./apple-touch-icon.png?v=3.1.1"
+  "./index.html?v=3.1.2",
+  "./app.js?v=3.1.2",
+  "./manifest.json?v=3.1.2",
+  "./icon-192.png?v=3.1.2",
+  "./icon-512.png?v=3.1.2",
+  "./apple-touch-icon.png?v=3.1.2"
 ];
 
 self.addEventListener("install", (event) => {

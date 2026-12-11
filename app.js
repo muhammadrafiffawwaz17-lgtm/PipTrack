@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.1.1";
+const APP_VERSION = "3.1.2";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -58,50 +58,7 @@ function hideBrandSplash() {
   }, 480);
 }
 
-// Prevent mobile browser pull-to-refresh without blocking normal vertical page scrolling
-function disablePullToRefresh() {
-  let startY = 0;
-  let startX = 0;
-  let isAtTopOnStart = false;
-
-  document.addEventListener(
-    "touchstart",
-    (e) => {
-      if (e.touches && e.touches.length === 1) {
-        startY = e.touches[0].clientY;
-        startX = e.touches[0].clientX;
-        const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-        isAtTopOnStart = scrollTop <= 0;
-      }
-    },
-    { passive: true }
-  );
-
-  document.addEventListener(
-    "touchmove",
-    (e) => {
-      if (!e.touches || e.touches.length !== 1) return;
-      const currentY = e.touches[0].clientY;
-      const currentX = e.touches[0].clientX;
-      const deltaY = currentY - startY;
-      const deltaX = currentX - startX;
-      const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      const scrollableParent = e.target && e.target.closest(".overflow-y-auto, .overflow-x-auto, textarea");
-
-      // Only block pull-down gesture when the touch started at the very top (scrollTop === 0) and pulls downward vertically
-      if (
-        isAtTopOnStart &&
-        deltaY > 12 &&
-        Math.abs(deltaY) > Math.abs(deltaX) * 1.2 &&
-        scrollTop <= 0 &&
-        !scrollableParent
-      ) {
-        e.preventDefault();
-      }
-    },
-    { passive: false }
-  );
-}
+// Native mobile scroll enabled (no blocking non-passive touchmove listeners)
 
 function enforceImmutableOwnerRole() {
   state.ownerProfile = Object.freeze({
@@ -1728,7 +1685,7 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Scroll Layar HP Lancar & Responsif:</strong> Perbaikan aturan <code>touch-action: pan-y</code>, <code>overscroll-behavior-y: contain</code>, dan sensor sentuh agar halaman dapat di-scroll naik-turun dengan mulus di HP tanpa memicu pull-to-refresh.</li>
+      <li><strong>Perbaikan Scroll Penuh di Seluruh Layar HP:</strong> Menghapus pengunci sentuh <code>touchmove</code> non-pasif dan <code>overflow-x: hidden</code> bertingkat agar halaman langsung bisa di-scroll naik-turun dengan mulus sejak pertama dibuka tanpa perlu membuka menu titik tiga.</li>
       <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username langsung terhubung ke sesi Anda.</li>
     </ul>
   `;
@@ -2098,7 +2055,6 @@ async function triggerInstallApp() {
   document.getElementById("install-app-btn")?.classList.add("hidden");
 }
 
-disablePullToRefresh();
 setupAutoCacheAndSW();
 
 document.addEventListener("DOMContentLoaded", () => {
