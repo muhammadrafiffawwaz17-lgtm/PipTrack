@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <style>
     html {
       min-height: 100%;
@@ -528,66 +528,65 @@
 
         <main class="max-w-6xl w-full min-w-0 mx-auto px-3 sm:px-4 py-4 sm:py-5 space-y-4 sm:space-y-5">
           <!-- Laman 1: Dashboard & Produksi -->
-          <div id="tab-dashboard" class="tab-panel space-y-5">
-            <!-- KPI Cards -->
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div class="bg-slate-900/80 backdrop-blur border border-blue-500/30 rounded-2xl p-4 shadow-lg shadow-blue-950/30">
-                <div class="flex items-center justify-between">
-                  <p class="text-xs font-medium text-slate-400">Model & Jenis Material</p>
-                  <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+          <div id="tab-dashboard" class="tab-panel space-y-4 sm:space-y-5">
+            <!-- Dashboard introduction -->
+            <section class="relative overflow-hidden rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-slate-900 via-[#0b1728] to-slate-950 p-4 sm:p-5 shadow-xl shadow-slate-950/30">
+              <div class="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-cyan-500/10 blur-3xl"></div>
+              <div class="relative flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-300">Production workspace</p>
+                  <h1 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white">Dashboard Produksi</h1>
+                  <p class="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">Ringkasan operasional, progres model, dan pemantauan material dalam satu tempat.</p>
                 </div>
-                <p class="text-2xl font-extrabold text-white mt-1.5 tabular-nums"><span id="kpi-models">0</span> <span class="text-xs font-normal text-slate-400">mdl /</span> <span id="kpi-mat-types" class="text-cyan-300">0</span> <span class="text-xs font-normal text-slate-400">mat</span></p>
-                <p class="text-[11px] text-slate-500 mt-0.5">BOM terdaftar per model</p>
               </div>
+            </section>
 
-              <div class="bg-slate-900/80 backdrop-blur border border-amber-500/30 rounded-2xl p-4 shadow-lg shadow-amber-950/20 flex flex-col justify-between">
-                <div class="flex items-center justify-between">
-                  <p class="text-xs font-medium text-slate-400">Belum Diproduksi / Model</p>
-                  <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                </div>
-                <div id="kpi-unproduced-per-model" class="mt-1.5 space-y-1 max-h-24 overflow-y-auto pr-0.5 text-xs">
-                  <p class="text-slate-500 text-[11px]">Belum ada data MO</p>
-                </div>
-                <p class="text-[10px] text-slate-500 mt-1">Sisa target produk jadi per model</p>
+            <!-- KPI summary -->
+            <section class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2 px-0.5">
+                <h2 class="text-sm font-bold text-white">Ringkasan</h2>
+                <span class="text-[10px] font-medium text-slate-500">Data workspace produksi</span>
               </div>
+              <div class="grid grid-cols-1 min-[380px]:grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3">
+                <article class="min-w-0 rounded-2xl border border-blue-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-blue-950/10">
+                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Model terdaftar</p><span class="rounded-lg bg-blue-400/10 p-1.5 text-blue-300">▦</span></div>
+                  <p class="mt-2 text-2xl font-extrabold tracking-tight text-white tabular-nums"><span id="kpi-models">0</span></p>
+                  <p class="mt-0.5 text-[10px] text-slate-500"><span id="kpi-mat-types" class="font-semibold text-cyan-300">0</span> jenis material BOM</p>
+                </article>
+                <article class="min-w-0 rounded-2xl border border-amber-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-amber-950/10">
+                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Sisa target MO</p><span class="rounded-lg bg-amber-400/10 p-1.5 text-amber-300">◷</span></div>
+                  <div id="kpi-unproduced-per-model" class="mt-2 max-h-20 space-y-1 overflow-y-auto pr-0.5 text-xs"><p class="text-[11px] text-slate-500">Belum ada data MO</p></div>
+                  <p class="mt-1 text-[10px] text-slate-500">Belum diproduksi per model</p>
+                </article>
+                <article class="min-w-0 rounded-2xl border border-emerald-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-emerald-950/10">
+                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Produksi hari ini</p><span class="rounded-lg bg-emerald-400/10 p-1.5 text-emerald-300">↗</span></div>
+                  <p class="mt-2 text-2xl font-extrabold tracking-tight text-emerald-300 tabular-nums"><span id="kpi-today-prod">0</span></p>
+                  <p class="mt-0.5 text-[10px] text-slate-500">Unit hasil produksi</p>
+                </article>
+                <article class="min-w-0 rounded-2xl border border-sky-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-sky-950/10">
+                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Target seluruh MO</p><span class="rounded-lg bg-sky-400/10 p-1.5 text-sky-300">◎</span></div>
+                  <p class="mt-2 text-2xl font-extrabold tracking-tight text-sky-300 tabular-nums"><span id="kpi-mo-target-total">0</span></p>
+                  <p id="kpi-mo-target-sub" class="mt-0.5 text-[10px] text-slate-500">1 MO = 1 produk jadi</p>
+                </article>
+              </div>
+            </section>
 
-              <div class="bg-slate-900/80 backdrop-blur border border-emerald-500/35 rounded-2xl p-4 shadow-lg shadow-emerald-950/30">
-                <div class="flex items-center justify-between">
-                  <p class="text-xs font-medium text-slate-400">Produksi Hari Ini</p>
-                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            <!-- Model production progress -->
+            <section class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75 shadow-lg shadow-slate-950/20">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 p-4 sm:p-5">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2"><span class="h-5 w-1 rounded-full bg-gradient-to-b from-cyan-400 to-emerald-400"></span><h2 class="text-sm sm:text-base font-bold text-white">Progres Produksi per Model</h2></div>
+                  <p class="mt-1 text-[11px] leading-relaxed text-slate-400">Pantau progres dan stok material berdasarkan antrean MO aktif.</p>
                 </div>
-                <p class="text-2xl font-extrabold text-emerald-400 mt-1.5 tabular-nums">+<span id="kpi-today-prod">0</span> <span class="text-xs font-normal text-emerald-300/70">unit</span></p>
-                <p class="text-[11px] text-slate-500 mt-0.5">Otomatis potong BOM</p>
-              </div>
-
-              <div class="bg-slate-900/80 backdrop-blur border border-sky-500/30 rounded-2xl p-4">
-                <div class="flex items-center justify-between">
-                  <p class="text-xs font-medium text-slate-400">Target Produk Jadi (MO)</p>
-                  <span class="w-2 h-2 rounded-full bg-sky-400"></span>
-                </div>
-                <p class="text-2xl font-extrabold text-sky-300 mt-1.5 tabular-nums"><span id="kpi-mo-target-total">0</span> <span class="text-xs font-normal text-sky-300/70">unit</span></p>
-                <p id="kpi-mo-target-sub" class="text-[11px] text-slate-500 mt-0.5">1 MO = 1 produk jadi</p>
-              </div>
-            </div>
-
-            <!-- Kartu Ringkasan Stok Material per Model -->
-            <div class="bg-slate-900/85 backdrop-blur border border-slate-800/90 rounded-2xl p-5 space-y-4">
-              <div class="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <h2 class="text-base font-bold text-white">Progres Produksi & Stok per MO (Model Aktif)</h2>
-                  <p class="text-xs text-slate-400 mt-0.5">Setiap MO memiliki stok & progres tersendiri, otomatis terpotong urut per MO, dengan tanda centang selesai saat target MO terpenuhi.</p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button id="jump-mo-btn" type="button" class="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-bold transition">
-                    + Input MO List
-                  </button>
-                  <button id="jump-add-model-btn" type="button" class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-bold transition">
-                    + Tambah Model
-                  </button>
+                <div class="flex w-full flex-wrap gap-2 sm:w-auto">
+                  <button id="jump-mo-btn" type="button" class="rounded-xl border border-sky-400/25 bg-sky-400/10 flex-1 whitespace-nowrap px-3 py-2 text-center text-[11px] font-bold text-sky-200 transition hover:bg-sky-400/20 sm:flex-none">+ Input MO List</button>
+                  <button id="jump-add-model-btn" type="button" class="rounded-xl border border-cyan-400/25 bg-cyan-400/10 flex-1 whitespace-nowrap px-3 py-2 text-center text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-400/20 sm:flex-none">+ Tambah Model</button>
                 </div>
               </div>
-              <div id="models-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
-            </div>
+              <div class="p-3 sm:p-4">
+                <div id="models-list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+              </div>
+            </section>
           </div>
 
           <!-- Laman Khusus: Laporan Produksi -->
