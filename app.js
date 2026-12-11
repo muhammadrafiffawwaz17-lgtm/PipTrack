@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.1";
+const APP_VERSION = "3.2.3";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -30,6 +30,7 @@ let state = {
   models: [],
   bomMaterials: [],
   moList: [],
+  moReceiptStatus: {}, // key: `${modelId}__${moNumber}` -> { received: bool, receivedAt: string, partialNotes: { [matKey]: { receivedQty: number, note: string } } }
   logs: [],
   rejects: [],
   ownerProfile: Object.freeze({
@@ -357,6 +358,10 @@ function loadLocalState() {
       state.moList = Array.isArray(parsed.moList) ? parsed.moList : [];
       state.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
       state.rejects = Array.isArray(parsed.rejects) ? parsed.rejects : [];
+      state.moReceiptStatus =
+        parsed.moReceiptStatus && typeof parsed.moReceiptStatus === "object"
+          ? parsed.moReceiptStatus
+          : {};
     }
   } catch (_) {}
 
@@ -411,6 +416,7 @@ function saveLocalState() {
       moList: state.moList,
       logs: state.logs,
       rejects: state.rejects,
+      moReceiptStatus: state.moReceiptStatus || {},
       ownerRole: "OWNER"
     })
   );
@@ -439,6 +445,23 @@ async function loadCloudData() {
     if (!moSnap.empty) state.moList = moSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!logsSnap.empty) state.logs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (!rejectsSnap.empty) state.rejects = rejectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    try {
+      const recSnap = await db.collection("piptrack_mo_receipts").where("userId", "==", uid).get();
+      if (!recSnap.empty) {
+        const recMap = { ...(state.moReceiptStatus || {}) };
+        recSnap.docs.forEach((d) => {
+          const data = d.data();
+          if (data && data.key) {
+            recMap[data.key] = {
+              received: !!data.received,
+              receivedAt: data.receivedAt || null,
+              partialNotes: data.partialNotes || {}
+            };
+          }
+        });
+        state.moReceiptStatus = recMap;
+      }
+    } catch (_) {}
     saveLocalState();
   } catch (err) {
     console.warn("Gagal membaca data cloud, memakai cache lokal:", err);
@@ -522,6 +545,90 @@ function getEffectiveLogProduction(l) {
 }
 
 // Compute ordered MO queues per model with per-MO target, produced, remaining, finished goods stock, material stocks, and active reject blocker
+
+function getMoReceiptKey(modelId, moNumber) {
+  return `${String(modelId || "")}__${String(moNumber || "").trim()}`;
+}
+
+function getMoReceiptInfo(modelId, moNumber) {
+  const key = getMoReceiptKey(modelId, moNumber);
+  const map = state.moReceiptStatus || {};
+  const info = map[key] || { received: false, receivedAt: null, partialNotes: {} };
+  return {
+    key,
+    received: !!info.received,
+    receivedAt: info.receivedAt || null,
+    partialNotes: info.partialNotes && typeof info.partialNotes === "object" ? info.partialNotes : {}
+  };
+}
+
+async function saveMoReceiptInfo(key, info) {
+  if (!state.moReceiptStatus || typeof state.moReceiptStatus !== "object") {
+    state.moReceiptStatus = {};
+  }
+  state.moReceiptStatus[key] = info;
+  saveLocalState();
+  if (db && currentUser && !isDemoMode) {
+    db.collection("piptrack_mo_receipts")
+      .doc(key.replace(/[^a-zA-Z0-9_-]/g, "_"))
+      .set({ key, ...info, userId: getActiveUserId() }, { merge: true })
+      .catch(() => {});
+  }
+}
+
+function getMoMaterialDiscrepancies(mo) {
+  const recInfo = getMoReceiptInfo(mo.modelId, mo.moNumber);
+  const issues = [];
+  let minProducibleFromReceived = Infinity;
+  let limitingMaterial = null;
+
+  (mo.materials || []).forEach((mat) => {
+    const ratio = Math.max(1, Number(mat.usagePerUnit || 1));
+    const expectedQty = Math.max(0, Number(mo.targetUnits || 0) * ratio);
+    const matKey = String(mat.bomId || mat.code || mat.name);
+    const pNote = recInfo.partialNotes[matKey];
+    const actualReceived =
+      pNote && pNote.receivedQty !== undefined && pNote.receivedQty !== ""
+        ? Number(pNote.receivedQty)
+        : Number(mat.receivedQty || 0);
+    const maxUnitsForMat = Math.floor(actualReceived / ratio);
+    if (maxUnitsForMat < minProducibleFromReceived) {
+      minProducibleFromReceived = maxUnitsForMat;
+      limitingMaterial = {
+        code: mat.code,
+        name: mat.name,
+        actualReceived,
+        expectedQty,
+        ratio,
+        maxUnits: maxUnitsForMat
+      };
+    }
+    if (actualReceived < expectedQty || (pNote && pNote.note)) {
+      issues.push({
+        matKey,
+        code: mat.code,
+        name: mat.name,
+        ratio,
+        expectedQty,
+        actualReceived,
+        maxUnitsForMat,
+        shortage: Math.max(0, expectedQty - actualReceived),
+        note: (pNote && pNote.note) || ""
+      });
+    }
+  });
+
+  if (!Number.isFinite(minProducibleFromReceived)) {
+    minProducibleFromReceived = Number(mo.targetUnits || 0);
+  }
+
+  return {
+    issues,
+    maxUnitsByReceivedMaterial: Math.max(0, minProducibleFromReceived),
+    limitingMaterial
+  };
+}
+
 function computePerMoLedger() {
   const moBuckets = new Map();
 
@@ -615,9 +722,22 @@ function computePerMoLedger() {
     let totalProdPool = mLogs.reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
 
     queue.forEach((mo, idx) => {
+      const recInfo = getMoReceiptInfo(mo.modelId, mo.moNumber);
+      const discResult = getMoMaterialDiscrepancies(mo);
+      mo.materialReceived = recInfo.received;
+      mo.receivedAt = recInfo.receivedAt;
+      mo.discrepancies = discResult.issues;
+      mo.limitingMaterial = discResult.limitingMaterial;
+      mo.hasPartialOrShortage = discResult.issues.some((d) => d.shortage > 0 || d.note);
+
       const rejectUnits = (mo.activeRejects || []).reduce((s, r) => s + Math.max(0, Number(r.qty || 0)), 0);
-      const effectiveCap = Math.max(0, Number(mo.targetUnits || 0) - rejectUnits);
+      const maxByMaterial = mo.materials.length
+        ? Math.min(Number(mo.targetUnits || 0), discResult.maxUnitsByReceivedMaterial)
+        : Number(mo.targetUnits || 0);
+      const effectiveCap = Math.max(0, maxByMaterial - rejectUnits);
+
       mo.rejectUnits = rejectUnits;
+      mo.maxUnitsByMaterial = maxByMaterial;
       mo.effectiveCapacity = effectiveCap;
 
       const canConsume =
@@ -627,7 +747,9 @@ function computePerMoLedger() {
       const allocated = Math.min(canConsume, effectiveCap);
       mo.producedUnits = allocated;
       mo.remainingUnits = Math.max(0, effectiveCap - allocated);
-      mo.completed = effectiveCap > 0 && mo.producedUnits >= effectiveCap;
+      mo.fullRemainingUnits = Math.max(0, Number(mo.targetUnits || 0) - rejectUnits - allocated);
+      mo.completed = effectiveCap > 0 && mo.producedUnits >= effectiveCap && !mo.hasPartialOrShortage;
+      mo.partialCapReached = mo.hasPartialOrShortage && effectiveCap > 0 && mo.producedUnits >= effectiveCap;
       totalProdPool = Math.max(0, totalProdPool - allocated);
 
       // Deduct per-MO material stock according to allocated units on this MO
@@ -662,10 +784,13 @@ function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
         targetUnits: mo.targetUnits,
         rejectUnits: mo.rejectUnits || 0,
         effectiveCapacity: mo.effectiveCapacity ?? mo.targetUnits,
+        hasPartialOrShortage: !!mo.hasPartialOrShortage,
+        limitingMaterial: mo.limitingMaterial || null,
         alreadyProduced: mo.producedUnits,
         remainingBefore: rem,
         allocatedNow: take,
-        willComplete: rem > 0 && take >= rem,
+        willComplete: rem > 0 && take >= rem && !mo.hasPartialOrShortage,
+        willHitPartialCap: rem > 0 && take >= rem && !!mo.hasPartialOrShortage,
         overflowToNext: overflow,
         activeRejects: mo.activeRejects || []
       });
@@ -673,9 +798,17 @@ function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
     pool = Math.max(0, pool - take);
   }
 
+  const unreceivedMo = activeQueue.find((mo) => !mo.materialReceived) || null;
+  const totalAvailableCap = activeQueue.reduce((s, mo) => s + Number(mo.remainingUnits || 0), 0);
+  const partialCapMo =
+    activeQueue.find((mo) => mo.hasPartialOrShortage && Number(candidateUnits || 0) > totalAvailableCap) || null;
+
   return {
     queue,
     activeQueue,
+    unreceivedMo,
+    partialCapMo,
+    totalAvailableCap,
     allocations
   };
 }
@@ -689,7 +822,7 @@ function updateFormulaAndBomPreview() {
   const prod = calculateProduction(today, shipped, damaged, prev);
   document.getElementById("calc-production").textContent = prod;
 
-  // Update Per-MO Allocation & Reject Blocker Box
+  // Update Per-MO Allocation & Receipt / Partial Material Cap Blocker Box
   const moBox = document.getElementById("prod-mo-allocation-box");
   const moPreviewEl = document.getElementById("prod-mo-allocation-preview");
   const submitBtn = document.getElementById("submit-daily-log-btn");
@@ -703,9 +836,37 @@ function updateFormulaAndBomPreview() {
         submitBtn.disabled = false;
         submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
       }
+    } else if (sim.unreceivedMo) {
+      moBox.className = "p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/60 space-y-2";
+      moPreviewEl.innerHTML = `
+        <div class="flex items-start gap-2 text-rose-200">
+          <span class="font-extrabold text-rose-400">⛔ MATERIAL BELUM DITERIMA:</span>
+          <span>MO <strong class="font-mono text-white">${escapeHtml(sim.unreceivedMo.moNumber)}</strong> belum ditandai <strong>Material Sudah Diterima</strong>. Klik tombol terima material pada MO di Dashboard terlebih dahulu sebelum produksi.</span>
+        </div>
+      `;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add("opacity-45", "cursor-not-allowed");
+      }
+    } else if (sim.partialCapMo) {
+      const lim = sim.partialCapMo.limitingMaterial;
+      const limDesc = lim
+        ? `Material <strong class="font-mono text-white">[${escapeHtml(lim.code)}] ${escapeHtml(lim.name)}</strong> baru diterima <strong>${lim.actualReceived}/${lim.expectedQty} pcs</strong> (maks <strong>${lim.maxUnits} unit</strong> produksi).`
+        : `Material diterima sebagian (maks <strong>${sim.totalAvailableCap} unit</strong>).`;
+      moBox.className = "p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/60 space-y-2";
+      moPreviewEl.innerHTML = `
+        <div class="flex items-start gap-2 text-rose-200">
+          <span class="font-extrabold text-rose-400">⛔ MELEBIHI MATERIAL DITERIMA:</span>
+          <span>Input produksi <strong>${Math.max(0, prod)} unit</strong> melebihi batas material MO <strong class="font-mono text-white">${escapeHtml(sim.partialCapMo.moNumber)}</strong>. ${limDesc} Kurangi jumlah produksi hingga maksimal <strong>${sim.totalAvailableCap} unit</strong>, atau update penerimaan material menjadi penuh di Dashboard.</span>
+        </div>
+      `;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add("opacity-45", "cursor-not-allowed");
+      }
     } else {
-      const hasAnyReject = sim.allocations.some((a) => a.rejectUnits > 0);
-      moBox.className = hasAnyReject
+      const hasAnyWarn = sim.allocations.some((a) => a.rejectUnits > 0 || a.hasPartialOrShortage);
+      moBox.className = hasAnyWarn
         ? "p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/45 space-y-2"
         : "p-3.5 rounded-xl bg-slate-950/90 border border-sky-500/35 space-y-2";
       if (submitBtn) {
@@ -717,6 +878,9 @@ function updateFormulaAndBomPreview() {
       } else {
         moPreviewEl.innerHTML = sim.allocations
           .map((al, i) => {
+            const partialNote = al.hasPartialOrShortage
+              ? ` <span class="text-amber-300 font-semibold">(Material Sebagian → maks ${al.effectiveCapacity}/${al.targetUnits} unit)</span>`
+              : "";
             const rejNote =
               al.rejectUnits > 0
                 ? ` <span class="text-rose-300 font-semibold">(Reject -${al.rejectUnits} → maks ${al.effectiveCapacity})</span>`
@@ -727,9 +891,11 @@ function updateFormulaAndBomPreview() {
                 : "";
             const doneBadge = al.willComplete
               ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">✓ Selesai</span>`
+              : al.willHitPartialCap
+              ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">⚠ Batas Material Sebagian</span>`
               : "";
             return `<div class="flex flex-wrap items-center justify-between gap-1.5 py-1 border-b border-slate-800/70 last:border-b-0">
-              <span>MO <strong class="font-mono text-sky-300">${escapeHtml(al.moNumber)}</strong> (Sisa: ${al.remainingBefore}/${al.effectiveCapacity} unit)${rejNote}${doneBadge}${nextNote}</span>
+              <span>MO <strong class="font-mono text-sky-300">${escapeHtml(al.moNumber)}</strong> (Sisa: ${al.remainingBefore}/${al.effectiveCapacity} unit)${partialNote}${rejNote}${doneBadge}${nextNote}</span>
               <span class="font-mono text-xs text-emerald-300 font-bold">Terpotong: ${al.allocatedNow} unit</span>
             </div>`;
           })
@@ -900,9 +1066,21 @@ function renderModels() {
       ? moQueue
           .map((mo) => {
             const hasReject = mo.activeRejects && mo.activeRejects.length > 0;
+            const isReceived = !!mo.materialReceived;
+            const hasIssue = !!(mo.discrepancies && mo.discrepancies.length > 0);
+            const recBadge = isReceived
+              ? hasIssue
+                ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">⚠ Diterima Sebagian</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">✓ Material Diterima (Sesuai)</span>`
+              : `<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">⛔ Belum Diterima</span>`;
+
             const checkIcon = mo.completed
               ? `<span title="MO Selesai" class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 shrink-0 shadow-sm shadow-emerald-500/20">
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                </span>`
+              : !isReceived
+              ? `<span class="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[10px] font-bold shrink-0">
+                  Terkunci
                 </span>`
               : hasReject
               ? `<span title="Tertahan Material Reject" class="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold shrink-0">
@@ -912,43 +1090,101 @@ function renderModels() {
                   Sisa: ${mo.remainingUnits}
                 </span>`;
 
+            const recInfo = getMoReceiptInfo(mo.modelId, mo.moNumber);
             const matRowsHtml = mo.materials.length
               ? mo.materials
-                  .map(
-                    (mat) => `<div class="flex items-center justify-between text-[11px] py-0.5 text-slate-300">
-                      <span class="truncate pr-2"><span class="font-mono text-indigo-300">${escapeHtml(mat.code)}</span> · ${escapeHtml(mat.name)}</span>
-                      <strong class="font-mono ${mat.remainingQty <= 5 ? "text-rose-400" : "text-cyan-300"} shrink-0">${mat.remainingQty}/${mat.receivedQty} pcs</strong>
-                    </div>`
-                  )
+                  .map((mat) => {
+                    const ratio = Math.max(1, Number(mat.usagePerUnit || 1));
+                    const expectedQty = Math.max(0, Number(mo.targetUnits || 0) * ratio);
+                    const matKey = String(mat.bomId || mat.code || mat.name);
+                    const pNote = recInfo.partialNotes[matKey] || {};
+                    const actualRec =
+                      pNote.receivedQty !== undefined && pNote.receivedQty !== ""
+                        ? Number(pNote.receivedQty)
+                        : Number(mat.receivedQty || 0);
+                    const isShort = actualRec < expectedQty;
+                    return `<div class="p-1.5 rounded-lg bg-slate-950/80 border ${isShort ? "border-amber-500/40" : "border-slate-800/70"} space-y-1">
+                      <div class="flex items-center justify-between text-[11px] text-slate-300">
+                        <span class="truncate pr-2"><span class="font-mono text-indigo-300">${escapeHtml(mat.code)}</span> · ${escapeHtml(mat.name)}</span>
+                        <strong class="font-mono ${isShort ? "text-amber-300" : "text-cyan-300"} shrink-0">Terima ${actualRec}/${expectedQty}</strong>
+                      </div>
+                      <div class="flex items-center gap-1.5">
+                        <input type="number" min="0" value="${actualRec}"
+                          data-mo-rec-key="${escapeHtml(recInfo.key)}"
+                          data-mo-mat-key="${escapeHtml(matKey)}"
+                          data-mo-mat-expected="${expectedQty}"
+                          class="mo-rec-qty-input w-20 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono text-white"
+                          title="Jumlah diterima aktual" />
+                        <input type="text" value="${escapeHtml(pNote.note || "")}"
+                          placeholder="Catatan kurang/sebagian..."
+                          data-mo-note-key="${escapeHtml(recInfo.key)}"
+                          data-mo-mat-key="${escapeHtml(matKey)}"
+                          class="mo-rec-note-input flex-1 min-w-0 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-200" />
+                      </div>
+                    </div>`;
+                  })
                   .join("")
               : `<p class="text-[10px] text-slate-500 italic">Tidak ada rincian material pada MO ini</p>`;
+
+            const discHtml = hasIssue
+              ? `<div class="p-2 rounded-lg bg-amber-950/40 border border-amber-500/40 text-[10px] text-amber-200 space-y-1">
+                  <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                    <p class="font-bold text-amber-300">Material Diterima Sebagian (Maks Produksi: ${mo.effectiveCapacity}/${mo.targetUnits} unit):</p>
+                    <button type="button"
+                      data-complete-mo-receipt="${escapeHtml(recInfo.key)}"
+                      data-mo-model-id="${escapeHtml(mo.modelId)}"
+                      data-mo-number="${escapeHtml(mo.moNumber)}"
+                      class="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] transition">
+                      ✓ Terima Penuh Semua
+                    </button>
+                  </div>
+                  ${mo.discrepancies
+                    .map(
+                      (d) => `<p>• <span class="font-mono">${escapeHtml(d.code)}</span>: diterima ${d.actualReceived}/${d.expectedQty} pcs (maks ${d.maxUnitsForMat} unit)${d.shortage > 0 ? ` · kurang ${d.shortage} pcs` : ""}${d.note ? ` — "${escapeHtml(d.note)}"` : ""}</p>`
+                    )
+                    .join("")}
+                </div>`
+              : "";
 
             const rejText =
               mo.rejectUnits > 0
                 ? `<span class="text-[10px] text-rose-300 font-mono">Reject -${mo.rejectUnits} (maks ${mo.effectiveCapacity})</span>`
                 : "";
 
-            return `<div class="p-2.5 rounded-xl bg-slate-900/95 border ${mo.completed ? "border-emerald-500/40" : hasReject ? "border-amber-500/45" : "border-slate-800"} space-y-1.5">
+            return `<div class="p-2.5 rounded-xl bg-slate-900/95 border ${!isReceived ? "border-rose-500/45" : mo.completed ? "border-emerald-500/40" : hasIssue || hasReject ? "border-amber-500/45" : "border-slate-800"} space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="font-mono text-xs font-extrabold text-sky-300">${escapeHtml(mo.moNumber)}</span>
                     <span class="text-[10px] text-slate-400 font-mono">(${mo.date || "-"})</span>
                   </div>
-                  <p class="text-[11px] text-slate-300 font-mono">
-                    MO: <strong class="text-white">${mo.producedUnits}</strong> / ${mo.effectiveCapacity ?? mo.targetUnits} unit
+                  <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
+                    ${recBadge}
+                  </div>
+                  <p class="text-[11px] text-slate-300 font-mono mt-0.5">
+                    MO: <strong class="text-white">${mo.producedUnits}</strong> / ${mo.effectiveCapacity ?? mo.targetUnits} unit${hasIssue ? ` <span class="text-amber-300">(Target penuh: ${mo.targetUnits})</span>` : ""}
                   </p>
                   ${rejText}
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex flex-col items-end gap-1 shrink-0">
                   ${checkIcon}
+                  <button type="button"
+                    data-toggle-mo-receipt="${escapeHtml(recInfo.key)}"
+                    class="px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                      isReceived
+                        ? "bg-emerald-500/15 hover:bg-slate-800 text-emerald-300 border-emerald-500/40"
+                        : "bg-sky-600 hover:bg-sky-500 text-white border-sky-400/40"
+                    }">
+                    ${isReceived ? "✓ Diterima" : "Terima Material"}
+                  </button>
                 </div>
               </div>
+              ${discHtml}
               <details class="pt-1 border-t border-slate-800/70">
                 <summary class="text-[10px] font-semibold text-cyan-300/90 cursor-pointer select-none hover:text-cyan-200">
-                  Lihat Material (${mo.materials.length} jenis)
+                  Lihat & Cek Material (${mo.materials.length} jenis)
                 </summary>
-                <div class="mt-1.5 space-y-0.5 max-h-40 overflow-y-auto pr-1">
+                <div class="mt-1.5 space-y-1 max-h-48 overflow-y-auto pr-1">
                   ${matRowsHtml}
                 </div>
               </details>
@@ -1043,6 +1279,74 @@ function renderModels() {
   if (prevSelectedMoFilter && (prevSelectedMoFilter === "ALL" || activeModels.some((m) => m.id === prevSelectedMoFilter))) {
     moModelFilter.value = prevSelectedMoFilter;
   }
+
+  grid.querySelectorAll("[data-toggle-mo-receipt]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const recKey = btn.getAttribute("data-toggle-mo-receipt");
+      const current = state.moReceiptStatus?.[recKey] || { received: false, receivedAt: null, partialNotes: {} };
+      const nextReceived = !current.received;
+      await saveMoReceiptInfo(recKey, {
+        received: nextReceived,
+        receivedAt: nextReceived ? formatCompactReportTimestamp(todayISO()) : null,
+        partialNotes: current.partialNotes || {}
+      });
+      renderAll();
+      showActionToast(
+        nextReceived
+          ? "Material MO ditandai SUDAH DITERIMA. Produksi MO kini terbuka."
+          : "Status penerimaan MO dikembalikan ke BELUM DITERIMA (produksi terkunci).",
+        nextReceived ? "success" : "warning"
+      );
+    });
+  });
+
+  grid.querySelectorAll(".mo-rec-qty-input").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const recKey = inp.getAttribute("data-mo-rec-key");
+      const matKey = inp.getAttribute("data-mo-mat-key");
+      const expectedQty = Number(inp.getAttribute("data-mo-mat-expected") || 0);
+      const val = Math.max(0, Number(inp.value || 0));
+      const current = state.moReceiptStatus?.[recKey] || { received: false, receivedAt: null, partialNotes: {} };
+      const pNotes = { ...(current.partialNotes || {}) };
+      const existing = pNotes[matKey] || { receivedQty: expectedQty, note: "" };
+      pNotes[matKey] = {
+        receivedQty: val,
+        note: existing.note || (val < expectedQty ? `Kurang ${expectedQty - val} pcs dari target MO` : "")
+      };
+      await saveMoReceiptInfo(recKey, { ...current, partialNotes: pNotes });
+      renderAll();
+    });
+  });
+
+  grid.querySelectorAll(".mo-rec-note-input").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const recKey = inp.getAttribute("data-mo-rec-key");
+      const matKey = inp.getAttribute("data-mo-mat-key");
+      const current = state.moReceiptStatus?.[recKey] || { received: false, receivedAt: null, partialNotes: {} };
+      const pNotes = { ...(current.partialNotes || {}) };
+      const existing = pNotes[matKey] || { receivedQty: 0, note: "" };
+      pNotes[matKey] = {
+        receivedQty: existing.receivedQty,
+        note: inp.value.trim()
+      };
+      await saveMoReceiptInfo(recKey, { ...current, partialNotes: pNotes });
+      renderAll();
+    });
+  });
+
+  grid.querySelectorAll("[data-complete-mo-receipt]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const recKey = btn.getAttribute("data-complete-mo-receipt");
+      const moNumber = btn.getAttribute("data-mo-number");
+      await saveMoReceiptInfo(recKey, {
+        received: true,
+        receivedAt: formatCompactReportTimestamp(todayISO()),
+        partialNotes: {}
+      });
+      renderAll();
+      showActionToast(`Material MO ${moNumber} diperbarui menjadi SUDAH DITERIMA PENUH (100%).`, "success");
+    });
+  });
 
   grid.querySelectorAll("[data-reset-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -3150,6 +3454,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const effectiveUnits = Math.max(0, production);
 
     const sim = simulateMoAllocationForModel(model.id, effectiveUnits);
+    if (sim.unreceivedMo) {
+      showActionToast(
+        `Produksi ditahan! Material untuk MO ${sim.unreceivedMo.moNumber} belum ditandai sudah diterima.`,
+        "warning"
+      );
+      return;
+    }
+    if (sim.partialCapMo) {
+      showActionToast(
+        `Produksi ditahan! Jumlah (${effectiveUnits} unit) melebihi material yang diterima pada MO ${sim.partialCapMo.moNumber} (maks ${sim.totalAvailableCap} unit).`,
+        "warning"
+      );
+      return;
+    }
 
     const modelBoms = state.bomMaterials.filter((b) => b.modelId === model.id);
     const deductions = [];
