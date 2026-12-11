@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.1.2";
+const APP_VERSION = "3.1.3";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -823,9 +823,10 @@ function getMoAddedQtyForMaterial(moQty, usagePerUnit) {
 
 function renderMoTargetPreview() {}
 
-function openThemedConfirm({ title = "Konfirmasi", message = "" }) {
+function openThemedConfirm({ badge = "Konfirmasi Hapus Data", title = "Konfirmasi", message = "" }) {
   return new Promise((resolve) => {
     const modal = document.getElementById("app-confirm-modal");
+    const badgeEl = document.getElementById("app-confirm-badge");
     const titleEl = document.getElementById("app-confirm-title");
     const msgEl = document.getElementById("app-confirm-message");
     const okBtn = document.getElementById("app-confirm-ok");
@@ -836,6 +837,7 @@ function openThemedConfirm({ title = "Konfirmasi", message = "" }) {
       return;
     }
 
+    if (badgeEl) badgeEl.textContent = badge;
     titleEl.textContent = title;
     msgEl.textContent = message;
     modal.classList.remove("hidden");
@@ -1147,16 +1149,32 @@ function renderHistory() {
     );
   });
 
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="10" class="py-6 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</td></tr>`;
+    return;
+  }
+
   filtered.forEach((l) => {
+    const effectiveProd =
+      l.manualOverride !== null && l.manualOverride !== undefined
+        ? Number(l.manualOverride)
+        : Number(l.production || 0);
+
     const dedSummary = (l.deductions || []).length
       ? l.deductions
-          .map((d) => `<span class="inline-block mr-1.5 px-2 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-amber-300">${escapeHtml(d.code)}: -${d.usedQty} (${d.ratio}x)</span>`)
+          .map((d) => `<span class="inline-block mr-1.5 mb-1 px-2 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-amber-300">${escapeHtml(d.code)}: -${d.usedQty} (${d.ratio}x)</span>`)
           .join("")
       : `<span class="text-xs text-slate-500">—</span>`;
 
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-800/40 transition";
     tr.innerHTML = `
+      <td class="py-2.5 px-3 whitespace-nowrap">
+        <button type="button" data-del-log="${escapeHtml(l.id)}"
+          class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/35 text-rose-300 border border-rose-500/35 font-bold transition">
+          Hapus
+        </button>
+      </td>
       <td class="py-2.5 px-3 whitespace-nowrap font-mono text-xs">${escapeHtml(l.date)}</td>
       <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(l.modelName)}</td>
       <td class="py-2.5 px-3 whitespace-nowrap text-cyan-300 font-semibold">#${l.cycle || 1}</td>
@@ -1164,10 +1182,68 @@ function renderHistory() {
       <td class="py-2.5 px-3 font-mono tabular-nums">${l.todayStock}</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${l.shipped}</td>
       <td class="py-2.5 px-3 font-mono tabular-nums">${l.damaged}</td>
-      <td class="py-2.5 px-3 font-bold text-emerald-400 font-mono tabular-nums">+${l.production}</td>
+      <td class="py-2.5 px-3 font-bold text-emerald-400 font-mono tabular-nums">+${effectiveProd}</td>
       <td class="py-2.5 px-3">${dedSummary}</td>
     `;
     tbody.appendChild(tr);
+  });
+
+  tbody.querySelectorAll("[data-del-log]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const logId = btn.getAttribute("data-del-log");
+      const target = state.logs.find((item) => item.id === logId);
+      if (!target) return;
+
+      const effectiveProd =
+        target.manualOverride !== null && target.manualOverride !== undefined
+          ? Number(target.manualOverride)
+          : Number(target.production || 0);
+
+      const dedInfo = (target.deductions || []).length
+        ? target.deductions.map((d) => `${d.code} (+${Number(d.usedQty || 0)} pcs)`).join(", ")
+        : "tidak ada pemotongan BOM";
+
+      const ok = await openThemedConfirm({
+        badge: "Konfirmasi Hapus Transaksi",
+        title: `Hapus Transaksi ${target.modelName} (${target.date})?`,
+        message: `Hasil produksi (+${effectiveProd} unit) akan dihapus. Stok barang jadi model akan dikembalikan ke ${Number(target.prevStock || 0)} unit dan stok material BOM (${dedInfo}) akan dikembalikan seperti semula.`
+      });
+      if (!ok) return;
+
+      // 1. Kembalikan seluruh stok material BOM yang terpotong pada transaksi ini
+      if (Array.isArray(target.deductions)) {
+        for (const d of target.deductions) {
+          const bomItem = state.bomMaterials.find(
+            (b) => (d.bomId && b.id === d.bomId) || (b.modelId === target.modelId && b.code === d.code)
+          );
+          if (bomItem) {
+            bomItem.stock = Number(bomItem.stock || 0) + Number(d.usedQty || 0);
+            await persistDoc("piptrack_bom_materials", bomItem);
+          }
+        }
+      }
+
+      // 2. Hapus transaksi dari daftar log
+      state.logs = state.logs.filter((item) => item.id !== logId);
+      await deleteDocCloud("piptrack_logs", logId);
+
+      // 3. Kembalikan stok barang jadi model ke posisi sebelum transaksi ini
+      const model = state.models.find((m) => m.id === target.modelId || m.name === target.modelName);
+      if (model) {
+        const remainingModelLogs = state.logs.filter(
+          (l) => l.modelId === model.id && Number(l.cycle || 1) === Number(model.cycle || 1)
+        );
+        if (remainingModelLogs.length > 0) {
+          model.currentStock = Number(remainingModelLogs[0].todayStock ?? target.prevStock ?? 0);
+        } else {
+          model.currentStock = Number(target.prevStock || 0);
+        }
+        await persistDoc("piptrack_models", model);
+      }
+
+      renderAll();
+      showActionToast(`Transaksi ${target.modelName} dihapus & seluruh stok dikembalikan seperti semula!`);
+    });
   });
 }
 
@@ -1685,7 +1761,7 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Perbaikan Scroll Penuh di Seluruh Layar HP:</strong> Menghapus pengunci sentuh <code>touchmove</code> non-pasif dan <code>overflow-x: hidden</code> bertingkat agar halaman langsung bisa di-scroll naik-turun dengan mulus sejak pertama dibuka tanpa perlu membuka menu titik tiga.</li>
+      <li><strong>Hapus Transaksi & Pemulihan Stok Otomatis:</strong> Kini setiap baris pada <em>Riwayat Transaksi</em> memiliki tombol <strong>Hapus</strong> di kolom paling kiri yang otomatis mengembalikan stok barang jadi maupun seluruh stok material BOM seperti semula.</li>
       <li><strong>Login Stabil & Cepat:</strong> Masuk dengan email maupun username langsung terhubung ke sesi Anda.</li>
     </ul>
   `;
