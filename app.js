@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.2.7";
+const APP_VERSION = "3.2.8";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -629,6 +629,12 @@ function getMoMaterialDiscrepancies(mo) {
   };
 }
 
+function compareMoCode(a, b) {
+  const codeA = String(a?.moNumber || "").trim();
+  const codeB = String(b?.moNumber || "").trim();
+  return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: "base" });
+}
+
 function computePerMoLedger() {
   const moBuckets = new Map();
 
@@ -718,6 +724,7 @@ function computePerMoLedger() {
   });
 
   byModel.forEach((queue, mKey) => {
+    queue.sort(compareMoCode);
     const mLogs = logsByModel.get(mKey) || [];
     let totalProdPool = mLogs.reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
 
@@ -764,21 +771,33 @@ function computePerMoLedger() {
   return byModel;
 }
 
-// Simulate how a candidate production quantity would allocate across active MOs for a model
+// Simulate how a candidate production quantity would allocate across active MOs for a model (sorted by MO code)
 function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
   const ledger = computePerMoLedger();
-  const queue = ledger.get(modelId) || [];
+  const queue = [...(ledger.get(modelId) || [])].sort(compareMoCode);
   const activeQueue = queue.filter((mo) => !mo.completed);
 
   let pool = Math.max(0, Number(candidateUnits || 0));
   const allocations = [];
+  let firstUnreceivedMo = null;
+  let totalAvailableCap = 0;
 
   for (let i = 0; i < activeQueue.length; i++) {
     const mo = activeQueue[i];
     const rem = Number(mo.remainingUnits || 0);
-    const take = i === activeQueue.length - 1 ? pool : Math.min(pool, rem);
-    const overflow = i < activeQueue.length - 1 && pool > rem;
-    if (take > 0 || i === 0) {
+
+    if (!mo.materialReceived) {
+      if (!firstUnreceivedMo) firstUnreceivedMo = mo;
+      continue;
+    }
+
+    totalAvailableCap += rem;
+    const isLastReceivedMo = !activeQueue.slice(i + 1).some((nextMo) => nextMo.materialReceived);
+    const take = isLastReceivedMo && !firstUnreceivedMo ? pool : Math.min(pool, rem);
+    const hasNextMo = i < activeQueue.length - 1;
+    const overflow = hasNextMo && pool > rem;
+
+    if (take > 0 || allocations.length === 0) {
       allocations.push({
         moNumber: mo.moNumber,
         targetUnits: mo.targetUnits,
@@ -798,15 +817,20 @@ function simulateMoAllocationForModel(modelId, candidateUnits = 0) {
     pool = Math.max(0, pool - take);
   }
 
-  const unreceivedMo = activeQueue.find((mo) => !mo.materialReceived) || null;
-  const totalAvailableCap = activeQueue.reduce((s, mo) => s + Number(mo.remainingUnits || 0), 0);
   const partialCapMo =
-    activeQueue.find((mo) => mo.hasPartialOrShortage && Number(candidateUnits || 0) > totalAvailableCap) || null;
+    activeQueue.find(
+      (mo) =>
+        mo.materialReceived &&
+        mo.hasPartialOrShortage &&
+        Number(candidateUnits || 0) > totalAvailableCap
+    ) || null;
 
   return {
     queue,
     activeQueue,
-    unreceivedMo,
+    unreceivedMo: allocations.length === 0 ? firstUnreceivedMo : null,
+    overflowUnreceivedMo: allocations.length > 0 && pool > 0 ? firstUnreceivedMo : null,
+    unallocatedOverflow: pool,
     partialCapMo,
     totalAvailableCap,
     allocations
@@ -876,7 +900,7 @@ function updateFormulaAndBomPreview() {
       if (!sim.allocations.length) {
         moPreviewEl.innerHTML = `<p class="text-emerald-300 font-semibold">✓ Semua target MO untuk model ini sudah selesai 100%!</p>`;
       } else {
-        moPreviewEl.innerHTML = sim.allocations
+        const rowsHtml = sim.allocations
           .map((al, i) => {
             const partialNote = al.hasPartialOrShortage
               ? ` <span class="text-amber-300 font-semibold">(Material Sebagian → maks ${al.effectiveCapacity}/${al.targetUnits} unit)</span>`
@@ -888,6 +912,8 @@ function updateFormulaAndBomPreview() {
             const nextNote =
               al.overflowToNext && sim.allocations[i + 1]
                 ? ` <span class="text-amber-300 font-semibold">→ Kelebihan otomatis masuk ke MO ${escapeHtml(sim.allocations[i + 1].moNumber)}</span>`
+                : al.overflowToNext && sim.overflowUnreceivedMo
+                ? ` <span class="text-amber-300 font-semibold">→ Sisa ${sim.unallocatedOverflow} unit menunggu penerimaan MO ${escapeHtml(sim.overflowUnreceivedMo.moNumber)}</span>`
                 : "";
             const doneBadge = al.willComplete
               ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">✓ Selesai</span>`
@@ -900,6 +926,10 @@ function updateFormulaAndBomPreview() {
             </div>`;
           })
           .join("");
+        const overflowNotice = sim.overflowUnreceivedMo
+          ? `<p class="text-[11px] text-amber-300/95 pt-1">⚠ Kelebihan <strong>${sim.unallocatedOverflow} unit</strong> akan otomatis terpotong ke MO <strong class="font-mono">${escapeHtml(sim.overflowUnreceivedMo.moNumber)}</strong> setelah material MO tersebut ditandai <strong>Diterima</strong> di Dashboard.</p>`
+          : "";
+        moPreviewEl.innerHTML = rowsHtml + overflowNotice;
       }
     }
   }
@@ -2879,8 +2909,8 @@ function checkBackgroundReleaseOnce() {
   listEl.innerHTML = `
     <p class="font-semibold text-cyan-300">Perbaikan Utama v${APP_VERSION}:</p>
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li><strong>Prefix Nomor MO Otomatis (SCDDYN + YYMMDD):</strong> Nomor MO otomatis terisi <code>SCDDYN261211</code> mengikuti tanggal MO yang dipilih, dan Anda cukup mengetik 4 digit terakhir (misal <code>0010</code>).</li>
-      <li><strong>Notifikasi Simpan MO Akurat:</strong> Pesan berhasil menyimpan MO kini menampilkan jumlah target produk jadi yang Anda masukkan (misal <code>+333 unit</code>), bukan total akumulasi pecahan seluruh komponen material.</li>
+      <li><strong>Urutan Alokasi MO Otomatis Sesuai Kode (0000 → 0001):</strong> Produksi selalu memotong MO sesuai urutan kode alami (misal <code>SCDDYN2612090000</code> lalu otomatis melimpah ke <code>SCDDYN2612090001</code>).</li>
+      <li><strong>Tidak Terblokir Saat MO Pertama Siap:</strong> Input produksi tetap dapat disimpan selama MO aktif pertama sudah diterima materialnya, dengan informasi jelas untuk sisa yang menunggu MO lanjutan.</li>
     </ul>
   `;
   modal.classList.remove("hidden");
