@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.4.0";
+const APP_VERSION = "3.6.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -16,6 +16,8 @@ const OWNER_UID = "Iheza9THS3gHa5S3F6hHKLMhYvr1";
 function getUserStorageKey() { return LOCAL_STORAGE_KEY + "_" + getActiveUserId(); }
 function isOwnerAccount() { return !!(currentUser && currentUser.uid === OWNER_UID); }
 const SESSION_STORAGE_KEY = "piptrack_active_session_v1";
+const AUTH_WORKER_URL = String(window.PIPTRACK_AUTH_WORKER_URL || "").replace(/\/$/, "");
+let authFlowBusy = false;
 
 const FIXED_OWNER_ROLE = Object.freeze({
   id: "OWNER",
@@ -57,6 +59,18 @@ const TAB_LABELS = {
   history: "Riwayat Transaksi",
   users: "Akun & Peran"
 };
+
+async function callUsernameWorker(path, payload, idToken) {
+  if (!AUTH_WORKER_URL) throw new Error("AUTH_BACKEND_NOT_CONFIGURED");
+  const headers = { "content-type": "application/json" };
+  if (idToken) headers.authorization = `Bearer ${idToken}`;
+  const response = await fetch(`${AUTH_WORKER_URL}${path}`, {
+    method: "POST", headers, body: JSON.stringify(payload || {})
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Layanan akun tidak dapat dihubungi.");
+  return result;
+}
 
 function hideBrandSplash() {
   const splash = document.getElementById("piptrack-splash");
@@ -321,7 +335,28 @@ function initFirebaseSafe() {
       }
 
       auth.onAuthStateChanged(async (user) => {
+        if (authFlowBusy) return;
         if (user) {
+          if (user.uid !== OWNER_UID) {
+            if (user.emailVerified !== true || !AUTH_WORKER_URL) {
+              currentUser = null;
+              clearSavedSession();
+              showLoginScreen();
+              try { await auth.signOut(); } catch (_) {}
+              return;
+            }
+            try {
+              const token = await user.getIdToken(true);
+              await callUsernameWorker("/activate", {}, token);
+              await callUsernameWorker("/validate-session", {}, token);
+            } catch (sessionError) {
+              currentUser = null;
+              clearSavedSession();
+              showLoginScreen();
+              try { await auth.signOut(); } catch (_) {}
+              return;
+            }
+          }
           isDemoMode = false;
           currentUser = user;
           saveActiveSession(user.email, user.uid, false);
@@ -2525,6 +2560,21 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+const REPORT_COLOR_THEMES = {
+  original: { banner: ["#f59e0b", "#ea580c", "#0284c7"], accent: ["#2563eb", "#06b6d4", "#10b981"], border: "rgba(56,189,248,0.35)", glow: "rgba(6,182,212,0.16)" },
+  emerald: { banner: ["#059669", "#0d9488", "#0e7490"], accent: ["#047857", "#10b981", "#2dd4bf"], border: "rgba(52,211,153,0.38)", glow: "rgba(16,185,129,0.17)" },
+  purple: { banner: ["#7c3aed", "#9333ea", "#4f46e5"], accent: ["#6d28d9", "#a855f7", "#6366f1"], border: "rgba(167,139,250,0.4)", glow: "rgba(139,92,246,0.17)" },
+  crimson: { banner: ["#dc2626", "#e11d48", "#f97316"], accent: ["#b91c1c", "#f43f5e", "#fb923c"], border: "rgba(251,113,133,0.4)", glow: "rgba(244,63,94,0.16)" },
+  ocean: { banner: ["#1d4ed8", "#0284c7", "#0891b2"], accent: ["#1e40af", "#0ea5e9", "#22d3ee"], border: "rgba(56,189,248,0.4)", glow: "rgba(14,165,233,0.17)" },
+  gold: { banner: ["#ca8a04", "#d97706", "#b45309"], accent: ["#a16207", "#eab308", "#f59e0b"], border: "rgba(250,204,21,0.38)", glow: "rgba(234,179,8,0.15)" }
+};
+
+function getReportColorTheme() {
+  const selector = document.getElementById("report-color-theme");
+  const key = selector ? selector.value : "original";
+  return REPORT_COLOR_THEMES[key] || REPORT_COLOR_THEMES.original;
+}
+
 function buildReportCanvas(data) {
   const blocks = (data && data.blocks && data.blocks.length)
     ? data.blocks
@@ -2532,6 +2582,7 @@ function buildReportCanvas(data) {
   const timestampStr = (data && data.timestampStr) || formatCompactReportTimestamp(todayISO());
   const titleId = (data && data.titleId) || "LAPORAN PRODUKSI HARIAN";
   const titleZh = data && data.titleZh !== undefined ? data.titleZh : "每日生产报告";
+  const theme = getReportColorTheme();
 
   const dpr = 2;
   const width = 960;
@@ -2564,7 +2615,7 @@ function buildReportCanvas(data) {
   ctx.fillRect(0, 0, width, height);
 
   const glow1 = ctx.createRadialGradient(140, 80, 10, 140, 80, 280);
-  glow1.addColorStop(0, "rgba(6, 182, 212, 0.16)");
+  glow1.addColorStop(0, theme.glow);
   glow1.addColorStop(1, "rgba(6, 182, 212, 0)");
   ctx.fillStyle = glow1;
   ctx.fillRect(0, 0, width, 340);
@@ -2578,14 +2629,14 @@ function buildReportCanvas(data) {
   drawRoundedRect(ctx, padX, 20, cardW, topHeaderH - 36, 20);
   ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
   ctx.fill();
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+  ctx.strokeStyle = theme.border;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   const accentGrad = ctx.createLinearGradient(padX + 24, 0, width - padX - 24, 0);
-  accentGrad.addColorStop(0, "#2563eb");
-  accentGrad.addColorStop(0.5, "#06b6d4");
-  accentGrad.addColorStop(1, "#10b981");
+  accentGrad.addColorStop(0, theme.accent[0]);
+  accentGrad.addColorStop(0.5, theme.accent[1]);
+  accentGrad.addColorStop(1, theme.accent[2]);
   drawRoundedRect(ctx, width / 2 - 90, 32, 180, 5, 3);
   ctx.fillStyle = accentGrad;
   ctx.fill();
@@ -2623,9 +2674,9 @@ function buildReportCanvas(data) {
     ctx.clip();
 
     const bannerGrad = ctx.createLinearGradient(padX, curY, padX + cardW, curY);
-    bannerGrad.addColorStop(0, "#f59e0b");
-    bannerGrad.addColorStop(0.55, "#ea580c");
-    bannerGrad.addColorStop(1, "#0284c7");
+    bannerGrad.addColorStop(0, theme.banner[0]);
+    bannerGrad.addColorStop(0.55, theme.banner[1]);
+    bannerGrad.addColorStop(1, theme.banner[2]);
     ctx.fillStyle = bannerGrad;
     ctx.fillRect(padX, curY, cardW, modelHeaderH);
 
@@ -3292,17 +3343,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // Smoothly dismiss custom PipTrack splash screen after brief brand reveal
   setTimeout(hideBrandSplash, 650);
 
-  const savedBootSession = getSavedSession();
-  if (savedBootSession && savedBootSession.isDemoMode && savedBootSession.uid === "piptrack-demo-local") {
-    isDemoMode = true;
-    currentUser = { uid: "piptrack-demo-local", email: "demo@piptrack.local" };
-    loadLocalState();
-    showMainApp();
-  } else {
-    clearSavedSession();
-    resetWorkspaceState();
-    showLoginScreen();
-  }
+  // Ignore any legacy local-demo session during production startup.
+  clearSavedSession();
+  isDemoMode = false;
+  currentUser = null;
+  resetWorkspaceState();
+  showLoginScreen();
   initFirebaseSafe();
   setupSwipeNavigation();
 
@@ -3468,83 +3514,153 @@ document.addEventListener("DOMContentLoaded", () => {
     renderAll();
   });
 
-  // Secure Firebase email login: failed credentials never create a fake account session.
+  // Account security: email/username login, verified registration and password reset.
+  function showLoginMessage(message, isError = true) {
+    const errEl = document.getElementById("login-error");
+    if (!errEl) return;
+    errEl.textContent = message;
+    errEl.classList.remove("hidden");
+    errEl.classList.toggle("text-rose-300", !!isError);
+    errEl.classList.toggle("text-emerald-300", !isError);
+    errEl.classList.toggle("bg-rose-950/60", !!isError);
+    errEl.classList.toggle("bg-emerald-950/30", !isError);
+  }
+
+  function closeRegisterPanel() {
+    document.getElementById("register-panel")?.classList.add("hidden");
+    document.getElementById("login-error")?.classList.add("hidden");
+  }
+
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("login-error");
     const submitBtn = document.getElementById("login-submit-btn");
     if (errEl) errEl.classList.add("hidden");
-    const email = document.getElementById("login-email").value.trim().toLowerCase();
+    const identifier = document.getElementById("login-email").value.trim();
     const password = document.getElementById("login-password").value;
-    if (!email || !password || !email.includes("@")) {
-      if (errEl) { errEl.textContent = "Masukkan alamat email dan kata sandi yang benar."; errEl.classList.remove("hidden"); }
-      return;
-    }
-    if (!auth) {
-      if (errEl) { errEl.textContent = "Layanan akun belum tersedia. Periksa koneksi internet lalu coba lagi."; errEl.classList.remove("hidden"); }
-      return;
-    }
+    if (!identifier || !password) { showLoginMessage("Masukkan email atau username dan kata sandi."); return; }
+    if (!auth) { showLoginMessage("Layanan akun belum tersedia. Periksa koneksi internet."); return; }
     const original = submitBtn ? submitBtn.textContent : "Masuk";
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Memproses masuk..."; }
+    authFlowBusy = true;
     try {
+      let email = identifier.toLowerCase();
+      if (!identifier.includes("@")) {
+        const resolved = await callUsernameWorker("/resolve-login", { username: identifier, password });
+        email = String(resolved.email || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) throw new Error("Username atau kata sandi tidak valid.");
+      }
       const cred = await auth.signInWithEmailAndPassword(email, password);
-      currentUser = cred.user;
+      await cred.user.reload();
+      const signedInUser = auth.currentUser || cred.user;
+      if (signedInUser.uid !== OWNER_UID && signedInUser.emailVerified !== true) {
+        try { await signedInUser.sendEmailVerification(); } catch (_) {}
+        await auth.signOut();
+        currentUser = null;
+        clearSavedSession();
+        showLoginMessage("Email Anda belum diverifikasi. Kami telah mengirim ulang tautan verifikasi. Periksa kotak masuk atau folder spam, lalu masuk kembali setelah verifikasi.");
+        return;
+      }
+      if (signedInUser.uid !== OWNER_UID) {
+        const sessionToken = await signedInUser.getIdToken(true);
+        // Activate the verified pending username before validating its active status.
+        await callUsernameWorker("/activate", {}, sessionToken);
+        await callUsernameWorker("/validate-session", {}, sessionToken);
+      }
+      currentUser = signedInUser;
       isDemoMode = false;
-      saveActiveSession(cred.user.email, cred.user.uid, false);
+      saveActiveSession(signedInUser.email, signedInUser.uid, false);
       await loadCloudData();
       showMainApp();
       startCloudRealtimeSync();
     } catch (err) {
-      let message = "Tidak dapat masuk. Periksa email dan kata sandi Anda.";
-      if (err && err.code === "auth/user-not-found") message = "Akun belum terdaftar. Silakan pilih Daftar Akun.";
-      else if (err && err.code === "auth/wrong-password") message = "Kata sandi tidak sesuai.";
+      let message = err && err.message ? err.message : "Tidak dapat masuk. Periksa email/username dan kata sandi.";
+      if (err && err.code === "auth/user-not-found") message = "Akun belum terdaftar. Silakan daftar akun baru.";
+      else if (err && err.code === "auth/wrong-password" || err && err.code === "auth/invalid-credential") message = "Email/username atau kata sandi tidak sesuai.";
       else if (err && err.code === "auth/invalid-email") message = "Format email tidak valid.";
       else if (err && err.code === "auth/too-many-requests") message = "Terlalu banyak percobaan. Coba lagi beberapa saat.";
-      if (errEl) { errEl.textContent = message; errEl.classList.remove("hidden"); }
+      showLoginMessage(message);
+      if (auth && auth.currentUser && auth.currentUser.uid !== OWNER_UID && auth.currentUser.emailVerified !== true) {
+        try { await auth.signOut(); } catch (_) {}
+      }
     } finally {
+      authFlowBusy = false;
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = original; }
     }
   });
 
-  document.getElementById("register-btn")?.addEventListener("click", async () => {
-    const errEl = document.getElementById("login-error");
-    const email = document.getElementById("login-email").value.trim().toLowerCase();
-    const password = document.getElementById("login-password").value;
-    if (errEl) errEl.classList.add("hidden");
-    if (!email || !email.includes("@") || password.length < 6) {
-      if (errEl) { errEl.textContent = "Isi email yang valid dan kata sandi minimal 6 karakter pada kolom di atas."; errEl.classList.remove("hidden"); }
-      return;
-    }
-    if (!auth) {
-      if (errEl) { errEl.textContent = "Layanan pendaftaran belum tersedia. Periksa koneksi internet."; errEl.classList.remove("hidden"); }
-      return;
-    }
-    const btn = document.getElementById("register-btn");
-    btn.disabled = true; btn.textContent = "Membuat akun...";
+  document.getElementById("register-btn")?.addEventListener("click", () => {
+    document.getElementById("register-panel")?.classList.remove("hidden");
+    document.getElementById("login-error")?.classList.add("hidden");
+  });
+  document.getElementById("register-cancel-btn")?.addEventListener("click", closeRegisterPanel);
+
+  document.getElementById("register-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("register-submit-btn");
+    const username = document.getElementById("register-username").value.trim().toLowerCase();
+    const email = document.getElementById("register-email").value.trim().toLowerCase();
+    const password = document.getElementById("register-password").value;
+    const confirmPassword = document.getElementById("register-confirm-password").value;
+    if (!AUTH_WORKER_URL) { showLoginMessage("Pendaftaran belum dapat digunakan karena backend username belum dipasang."); return; }
+    if (!/^[a-z0-9][a-z0-9._-]{2,23}$/.test(username)) { showLoginMessage("Username harus 3–24 karakter, diawali huruf atau angka, dan hanya memakai huruf kecil, angka, titik, garis bawah, atau strip."); return; }
+    if (!email.includes("@")) { showLoginMessage("Masukkan alamat email yang valid."); return; }
+    if (password.length < 6) { showLoginMessage("Kata sandi minimal 6 karakter."); return; }
+    if (password !== confirmPassword) { showLoginMessage("Konfirmasi kata sandi tidak sama."); return; }
+    if (!auth) { showLoginMessage("Layanan akun belum tersedia."); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "Mendaftarkan..."; }
+    authFlowBusy = true;
+    let newlyCreatedUser = null;
     try {
       const cred = await auth.createUserWithEmailAndPassword(email, password);
-      currentUser = cred.user; isDemoMode = false;
-      resetWorkspaceState();
-      saveActiveSession(cred.user.email, cred.user.uid, false);
-      saveLocalState();
-      showMainApp();
-      startCloudRealtimeSync();
+      newlyCreatedUser = cred.user;
+      await cred.user.sendEmailVerification();
+      const token = await cred.user.getIdToken(true);
+      await callUsernameWorker("/register", { username }, token);
+      await auth.signOut();
+      currentUser = null;
+      clearSavedSession();
+      document.getElementById("register-form").reset();
+      closeRegisterPanel();
+      showLoginMessage("Pendaftaran berhasil. Buka email Anda dan tekan tautan verifikasi. Setelah itu, masuk menggunakan username atau email.", false);
     } catch (err) {
-      let message = "Pendaftaran gagal. Silakan coba lagi.";
+      if (newlyCreatedUser && auth && auth.currentUser && auth.currentUser.uid === newlyCreatedUser.uid) {
+        try {
+          const token = await newlyCreatedUser.getIdToken(true);
+          await callUsernameWorker("/cancel-registration", {}, token);
+        } catch (_) {}
+        try { await newlyCreatedUser.delete(); } catch (_) {}
+      }
+      if (auth && auth.currentUser) { try { await auth.signOut(); } catch (_) {} }
+      let message = err && err.message ? err.message : "Pendaftaran gagal. Silakan coba lagi.";
       if (err && err.code === "auth/email-already-in-use") message = "Email ini sudah terdaftar. Silakan masuk.";
       else if (err && err.code === "auth/weak-password") message = "Kata sandi minimal 6 karakter.";
       else if (err && err.code === "auth/invalid-email") message = "Format email tidak valid.";
-      if (errEl) { errEl.textContent = message; errEl.classList.remove("hidden"); }
-    } finally { btn.disabled = false; btn.textContent = "Daftar Akun Baru"; }
+      showLoginMessage(message);
+    } finally {
+      authFlowBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Buat Akun"; }
+    }
   });
 
-  document.getElementById("demo-mode-btn").addEventListener("click", () => {
-    isDemoMode = true;
-    currentUser = { uid: "piptrack-demo-local", email: "demo@piptrack.local" };
-    saveActiveSession("demo@piptrack.local", "piptrack-demo-local", true);
-    loadLocalState();
-    showMainApp();
+  document.getElementById("forgot-password-btn")?.addEventListener("click", async () => {
+    const identifier = document.getElementById("login-email").value.trim();
+    if (!identifier || !identifier.includes("@")) { showLoginMessage("Masukkan alamat email terlebih dahulu untuk menerima tautan reset kata sandi."); return; }
+    if (!auth) { showLoginMessage("Layanan akun belum tersedia."); return; }
+    try {
+      await auth.sendPasswordResetEmail(identifier.toLowerCase());
+      showLoginMessage("Jika email terdaftar, tautan reset kata sandi telah dikirim. Periksa kotak masuk dan folder spam.", false);
+    } catch (err) {
+      let message = "Tidak dapat mengirim tautan reset. Periksa alamat email dan coba lagi.";
+      if (err && err.code === "auth/invalid-email") message = "Format email tidak valid.";
+      if (err && err.code === "auth/too-many-requests") message = "Terlalu banyak permintaan. Coba lagi nanti.";
+      showLoginMessage(message);
+    }
   });
+
+  // Production builds do not expose the local demo entry point.
+  document.getElementById("demo-mode-btn")?.classList.add("hidden");
+  document.getElementById("demo-mode-btn")?.setAttribute("disabled", "disabled");
 
   document.getElementById("logout-btn").addEventListener("click", async () => {
     clearSavedSession();
@@ -3963,6 +4079,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target && e.target.id === "action-success-toast") hideActionToast();
   });
 
+  document.getElementById("report-color-theme")?.addEventListener("change", renderReportImagePreview);
   document.getElementById("download-report-png-btn")?.addEventListener("click", () => downloadReportAsImage("png"));
   document.getElementById("download-report-jpg-btn")?.addEventListener("click", () => downloadReportAsImage("jpg"));
   document.getElementById("share-report-img-btn")?.addEventListener("click", shareOrSaveReportImage);
