@@ -1,5 +1,5 @@
 {
-  "name": "PipTrack — Production, BOM & MO Material Workspace",
+  "name": "PipTrack — Production, BOM &amp; MO Material Workspace",
   "short_name": "PipTrack",
   "description": "PipTrack untuk pengelolaan BOM, MO, catatan produksi, dan target produksi harian.",
   "start_url": "./index.html",
@@ -22,5 +22,24 @@
       "purpose": "any maskable"
     }
   ],
-  "version": "3.3.2"
+  "version": "3.3.2",
+  "id": "piptrack-app",
+  "lang": "id",
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "url": "./index.html",
+      "description": "Ringkasan dan grafik produksi harian"
+    },
+    {
+      "name": "Progres Produksi",
+      "url": "./index.html",
+      "description": "Pantau progres model dan stok setiap MO"
+    },
+    {
+      "name": "Pengaturan Target",
+      "url": "./index.html",
+      "description": "Kelola target produksi harian"
+    }
+  ]
 }
