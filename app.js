@@ -8,10 +8,13 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.3.2";
+const APP_VERSION = "3.4.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
+const OWNER_UID = "Iheza9THS3gHa5S3F6hHKLMhYvr1";
+function getUserStorageKey() { return LOCAL_STORAGE_KEY + "_" + getActiveUserId(); }
+function isOwnerAccount() { return !!(currentUser && currentUser.uid === OWNER_UID); }
 const SESSION_STORAGE_KEY = "piptrack_active_session_v1";
 
 const FIXED_OWNER_ROLE = Object.freeze({
@@ -67,12 +70,13 @@ function hideBrandSplash() {
 // Native mobile scroll enabled (no blocking non-passive touchmove listeners)
 
 function enforceImmutableOwnerRole() {
+  const owner = isOwnerAccount();
   state.ownerProfile = Object.freeze({
-    role: "OWNER",
-    roleLabel: FIXED_OWNER_ROLE.label,
-    locked: true
+    role: owner ? "OWNER" : "USER",
+    roleLabel: owner ? FIXED_OWNER_ROLE.label : "Pengguna",
+    locked: owner
   });
-  return FIXED_OWNER_ROLE;
+  return state.ownerProfile;
 }
 
 let pendingServiceWorker = null;
@@ -324,16 +328,11 @@ function initFirebaseSafe() {
           await loadCloudData();
           showMainApp();
         } else {
-          const saved = getSavedSession();
-          if (saved && saved.email) {
-            isDemoMode = true;
-            currentUser = {
-              uid: saved.uid || makeDeterministicUid(saved.email),
-              email: saved.email
-            };
-            loadLocalState();
-            showMainApp();
-          } else if (!currentUser && !isDemoMode) {
+          if (!isDemoMode) {
+            currentUser = null;
+            clearSavedSession();
+            stopCloudRealtimeSync();
+            resetWorkspaceState();
             showLoginScreen();
           }
         }
@@ -348,72 +347,57 @@ function initFirebaseSafe() {
   }
 }
 
-function loadLocalState() {
+function resetWorkspaceState() {
+  state.models = [];
+  state.bomMaterials = [];
+  state.moList = [];
+  state.moReceiptStatus = {};
+  state.logs = [];
+  state.rejects = [];
+  state.dailyTargets = [];
   enforceImmutableOwnerRole();
+}
+
+function loadLocalState() {
+  resetWorkspaceState();
+  if (!currentUser || !currentUser.uid) return;
+  const storageKey = getUserStorageKey();
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    let raw = localStorage.getItem(storageKey);
+    // One-time migration: only the verified existing OWNER may inherit the old shared local cache.
+    if (!raw && isOwnerAccount()) {
+      raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) localStorage.setItem(storageKey, raw);
+    }
     if (raw) {
       const parsed = JSON.parse(raw);
-      state.models = Array.isArray(parsed.models)
-        ? parsed.models.map((m) => ({ ...m, active: m.active === false ? false : true }))
-        : [];
+      state.models = Array.isArray(parsed.models) ? parsed.models.map((m) => ({ ...m, active: m.active === false ? false : true })) : [];
       state.bomMaterials = Array.isArray(parsed.bomMaterials) ? parsed.bomMaterials : [];
       state.moList = Array.isArray(parsed.moList) ? parsed.moList : [];
       state.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
       state.rejects = Array.isArray(parsed.rejects) ? parsed.rejects : [];
       state.dailyTargets = Array.isArray(parsed.dailyTargets) ? parsed.dailyTargets : [];
-      state.moReceiptStatus =
-        parsed.moReceiptStatus && typeof parsed.moReceiptStatus === "object"
-          ? parsed.moReceiptStatus
-          : {};
+      state.moReceiptStatus = parsed.moReceiptStatus && typeof parsed.moReceiptStatus === "object" ? parsed.moReceiptStatus : {};
     }
-  } catch (_) {}
+  } catch (err) { console.warn("Cache lokal akun tidak dapat dibaca:", err); }
 
-  if (!state.models.length) {
+  // Sample data is limited to the explicitly selected demo workspace.
+  if (isDemoMode && !state.models.length) {
     const defaultModelId = "mdl-sample-1";
-    state.models = [
-      {
-        id: defaultModelId,
-        name: "Model A-101",
-        line: "Pre Assembly",
-        cycle: 1,
-        currentStock: 0,
-        userId: getActiveUserId()
-      }
+    state.models = [{ id: defaultModelId, name: "Model A-101", line: "Pre Assembly", cycle: 1, currentStock: 0, userId: getActiveUserId() }];
+    state.bomMaterials = [
+      { id: "bom-sample-1", modelId: defaultModelId, modelName: "Model A-101", code: "MAT-GL-01", name: "Pintu Kaca Utama", spec: "Tempered Glass 4mm", usagePerUnit: 1, stock: 100, userId: getActiveUserId() },
+      { id: "bom-sample-2", modelId: defaultModelId, modelName: "Model A-101", code: "MAT-HG-02", name: "Engsel Pintu", spec: "Stainless Steel Heavy Duty", usagePerUnit: 2, stock: 200, userId: getActiveUserId() }
     ];
-    if (!state.bomMaterials.length) {
-      state.bomMaterials = [
-        {
-          id: "bom-sample-1",
-          modelId: defaultModelId,
-          modelName: "Model A-101",
-          code: "MAT-GL-01",
-          name: "Pintu Kaca Utama",
-          spec: "Tempered Glass 4mm",
-          usagePerUnit: 1,
-          stock: 100,
-          userId: getActiveUserId()
-        },
-        {
-          id: "bom-sample-2",
-          modelId: defaultModelId,
-          modelName: "Model A-101",
-          code: "MAT-HG-02",
-          name: "Engsel Pintu",
-          spec: "Stainless Steel Heavy Duty",
-          usagePerUnit: 2,
-          stock: 200,
-          userId: getActiveUserId()
-        }
-      ];
-    }
   }
+  enforceImmutableOwnerRole();
 }
 
 function saveLocalState() {
   enforceImmutableOwnerRole();
+  if (!currentUser || !currentUser.uid) return;
   localStorage.setItem(
-    LOCAL_STORAGE_KEY,
+    getUserStorageKey(),
     JSON.stringify({
       models: state.models,
       bomMaterials: state.bomMaterials,
@@ -515,19 +499,14 @@ function showMainApp() {
   enforceImmutableOwnerRole();
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("main-screen").classList.remove("hidden");
-
-  const emailDisplay =
-    currentUser && currentUser.email
-      ? `${currentUser.email} (Pemilik)`
-      : isDemoMode
-      ? "Akun Pemilik Lokal (Mode Demo)"
-      : "Akun Pemilik";
-
+  const role = isOwnerAccount() ? "OWNER" : (isDemoMode ? "DEMO" : "USER");
+  const emailDisplay = currentUser && currentUser.email ? `${currentUser.email} (${role})` : `Workspace Lokal (${role})`;
   document.getElementById("owner-account-email").textContent = emailDisplay;
-  document.getElementById("sync-status").textContent = isDemoMode
-    ? "Sesi Lokal Aktif · Pemilik"
-    : "Cloud Singkron · Pemilik";
-
+  document.getElementById("sync-status").textContent = isDemoMode ? "Sesi Lokal Aktif · DEMO" : `Cloud Sinkron · ${role}`;
+  const roleBadge = document.getElementById("owner-role-badge");
+  if (roleBadge) roleBadge.textContent = `Role: ${role}${role === "OWNER" ? " (Terkunci)" : ""}`;
+  const roleHeading = document.getElementById("owner-role-heading");
+  if (roleHeading) roleHeading.textContent = role === "OWNER" ? "Akun Utama Pemilik" : "Akun Pengguna";
   renderAll();
   hideBrandSplash();
   checkBackgroundReleaseOnce();
@@ -3314,13 +3293,15 @@ document.addEventListener("DOMContentLoaded", () => {
   setTimeout(hideBrandSplash, 650);
 
   const savedBootSession = getSavedSession();
-  if (savedBootSession && savedBootSession.email) {
-    isDemoMode = !!savedBootSession.isDemoMode;
-    currentUser = {
-      uid: savedBootSession.uid || makeDeterministicUid(savedBootSession.email),
-      email: savedBootSession.email
-    };
+  if (savedBootSession && savedBootSession.isDemoMode && savedBootSession.uid === "piptrack-demo-local") {
+    isDemoMode = true;
+    currentUser = { uid: "piptrack-demo-local", email: "demo@piptrack.local" };
+    loadLocalState();
     showMainApp();
+  } else {
+    clearSavedSession();
+    resetWorkspaceState();
+    showLoginScreen();
   }
   initFirebaseSafe();
   setupSwipeNavigation();
@@ -3487,70 +3468,80 @@ document.addEventListener("DOMContentLoaded", () => {
     renderAll();
   });
 
-  // Bulletproof Login Handler (Supports Email & Username, Never Blocks Entry)
+  // Secure Firebase email login: failed credentials never create a fake account session.
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("login-error");
     const submitBtn = document.getElementById("login-submit-btn");
     if (errEl) errEl.classList.add("hidden");
-
-    const rawIdentifier = document.getElementById("login-email").value.trim();
+    const email = document.getElementById("login-email").value.trim().toLowerCase();
     const password = document.getElementById("login-password").value;
-
-    if (!rawIdentifier || !password) {
-      if (errEl) {
-        errEl.textContent = "Masukkan email/username dan kata sandi terlebih dahulu.";
-        errEl.classList.remove("hidden");
-      }
+    if (!email || !password || !email.includes("@")) {
+      if (errEl) { errEl.textContent = "Masukkan alamat email dan kata sandi yang benar."; errEl.classList.remove("hidden"); }
       return;
     }
-
-    const emailNormalized = normalizeLoginIdentifier(rawIdentifier);
-    const originalBtnText = submitBtn ? submitBtn.textContent : "Masuk ke Dashboard";
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Memproses masuk...";
+    if (!auth) {
+      if (errEl) { errEl.textContent = "Layanan akun belum tersedia. Periksa koneksi internet lalu coba lagi."; errEl.classList.remove("hidden"); }
+      return;
     }
-
+    const original = submitBtn ? submitBtn.textContent : "Masuk";
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Memproses masuk..."; }
     try {
-      if (auth) {
-        // Race Firebase Auth with a 3.5s timeout so slow networks never trap the user on login
-        const authPromise = auth.signInWithEmailAndPassword(emailNormalized, password);
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("auth_timeout")), 3500)
-        );
-        const cred = await Promise.race([authPromise, timeoutPromise]);
-        if (cred && cred.user) {
-          isDemoMode = false;
-          currentUser = cred.user;
-          saveActiveSession(cred.user.email || emailNormalized, cred.user.uid, false);
-          await loadCloudData();
-          showMainApp();
-          return;
-        }
-      }
+      const cred = await auth.signInWithEmailAndPassword(email, password);
+      currentUser = cred.user;
+      isDemoMode = false;
+      saveActiveSession(cred.user.email, cred.user.uid, false);
+      await loadCloudData();
+      showMainApp();
+      startCloudRealtimeSync();
     } catch (err) {
-      console.warn("Firebase Auth fallback ke sesi lokal:", err && (err.code || err.message) ? (err.code || err.message) : err);
+      let message = "Tidak dapat masuk. Periksa email dan kata sandi Anda.";
+      if (err && err.code === "auth/user-not-found") message = "Akun belum terdaftar. Silakan pilih Daftar Akun.";
+      else if (err && err.code === "auth/wrong-password") message = "Kata sandi tidak sesuai.";
+      else if (err && err.code === "auth/invalid-email") message = "Format email tidak valid.";
+      else if (err && err.code === "auth/too-many-requests") message = "Terlalu banyak percobaan. Coba lagi beberapa saat.";
+      if (errEl) { errEl.textContent = message; errEl.classList.remove("hidden"); }
     } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = originalBtnText;
-      }
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = original; }
     }
+  });
 
-    // Direct local/offline workspace session entry when credentials are entered
-    const fallbackUid = makeDeterministicUid(emailNormalized);
-    isDemoMode = true;
-    currentUser = { uid: fallbackUid, email: emailNormalized };
-    saveActiveSession(emailNormalized, fallbackUid, true);
-    loadLocalState();
-    showMainApp();
+  document.getElementById("register-btn")?.addEventListener("click", async () => {
+    const errEl = document.getElementById("login-error");
+    const email = document.getElementById("login-email").value.trim().toLowerCase();
+    const password = document.getElementById("login-password").value;
+    if (errEl) errEl.classList.add("hidden");
+    if (!email || !email.includes("@") || password.length < 6) {
+      if (errEl) { errEl.textContent = "Isi email yang valid dan kata sandi minimal 6 karakter pada kolom di atas."; errEl.classList.remove("hidden"); }
+      return;
+    }
+    if (!auth) {
+      if (errEl) { errEl.textContent = "Layanan pendaftaran belum tersedia. Periksa koneksi internet."; errEl.classList.remove("hidden"); }
+      return;
+    }
+    const btn = document.getElementById("register-btn");
+    btn.disabled = true; btn.textContent = "Membuat akun...";
+    try {
+      const cred = await auth.createUserWithEmailAndPassword(email, password);
+      currentUser = cred.user; isDemoMode = false;
+      resetWorkspaceState();
+      saveActiveSession(cred.user.email, cred.user.uid, false);
+      saveLocalState();
+      showMainApp();
+      startCloudRealtimeSync();
+    } catch (err) {
+      let message = "Pendaftaran gagal. Silakan coba lagi.";
+      if (err && err.code === "auth/email-already-in-use") message = "Email ini sudah terdaftar. Silakan masuk.";
+      else if (err && err.code === "auth/weak-password") message = "Kata sandi minimal 6 karakter.";
+      else if (err && err.code === "auth/invalid-email") message = "Format email tidak valid.";
+      if (errEl) { errEl.textContent = message; errEl.classList.remove("hidden"); }
+    } finally { btn.disabled = false; btn.textContent = "Daftar Akun Baru"; }
   });
 
   document.getElementById("demo-mode-btn").addEventListener("click", () => {
     isDemoMode = true;
-    currentUser = { uid: "owner-demo-local", email: "owner@piptrack.local" };
-    saveActiveSession("owner@piptrack.local", "owner-demo-local", true);
+    currentUser = { uid: "piptrack-demo-local", email: "demo@piptrack.local" };
+    saveActiveSession("demo@piptrack.local", "piptrack-demo-local", true);
     loadLocalState();
     showMainApp();
   });
