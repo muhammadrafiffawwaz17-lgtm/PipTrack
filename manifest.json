@@ -41,5 +41,28 @@
       "url": "./index.html",
       "description": "Kelola target produksi harian"
     }
+  ],
+  "screenshots": [
+    {
+      "src": "./piptrack-dashboard.png",
+      "sizes": "709x1365",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Dashboard PipTrack dengan ringkasan dan grafik produksi harian"
+    },
+    {
+      "src": "./piptrack-progres.png",
+      "sizes": "709x1365",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Progres produksi dan stok material per MO"
+    },
+    {
+      "src": "./piptrack-target.png",
+      "sizes": "709x1365",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Pengaturan target produksi harian"
+    }
   ]
 }
