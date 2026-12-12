@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.6.0";
+const APP_VERSION = "3.6.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -3526,10 +3526,64 @@ document.addEventListener("DOMContentLoaded", () => {
     errEl.classList.toggle("bg-emerald-950/30", !isError);
   }
 
-  function closeRegisterPanel() {
-    document.getElementById("register-panel")?.classList.add("hidden");
+  let usernameCheckTimer = null;
+  let usernameCheckValue = "";
+  let usernameAvailable = false;
+  let usernameCheckSequence = 0;
+  function showRegisterView() {
+    document.getElementById("login-form")?.classList.add("hidden");
+    document.getElementById("forgot-password-btn")?.classList.add("hidden");
+    document.getElementById("register-btn")?.classList.add("hidden");
+    document.getElementById("demo-mode-btn")?.classList.add("hidden");
+    document.getElementById("register-panel")?.classList.remove("hidden");
+    document.getElementById("register-error")?.classList.add("hidden");
     document.getElementById("login-error")?.classList.add("hidden");
   }
+  function closeRegisterPanel() {
+    document.getElementById("register-panel")?.classList.add("hidden");
+    document.getElementById("login-form")?.classList.remove("hidden");
+    document.getElementById("forgot-password-btn")?.classList.remove("hidden");
+    document.getElementById("register-btn")?.classList.remove("hidden");
+    document.getElementById("demo-mode-btn")?.classList.add("hidden");
+    document.getElementById("login-error")?.classList.add("hidden");
+    const status = document.getElementById("username-availability");
+    if (status) { status.textContent = ""; status.className = "hidden mt-1.5 text-xs"; }
+    usernameAvailable = false; usernameCheckValue = "";
+  }
+  async function checkUsernameAvailability(raw) {
+    const input = document.getElementById("register-username");
+    const status = document.getElementById("username-availability");
+    const username = String(raw || "").trim().toLowerCase();
+    const sequence = ++usernameCheckSequence;
+    usernameAvailable = false; usernameCheckValue = "";
+    if (!status) return;
+    if (!username) { status.textContent = ""; status.className = "hidden mt-1.5 text-xs"; return; }
+    if (!/^[a-z0-9][a-z0-9._-]{2,23}$/.test(username)) {
+      status.textContent = "✕ Username tidak valid";
+      status.className = "mt-1.5 text-xs text-rose-400";
+      return;
+    }
+    status.textContent = "Memeriksa username…";
+    status.className = "mt-1.5 text-xs text-slate-400";
+    try {
+      const result = await callUsernameWorker("/check-username", { username });
+      if (sequence !== usernameCheckSequence || input.value.trim().toLowerCase() !== username) return;
+      usernameAvailable = result.available === true;
+      usernameCheckValue = username;
+      status.textContent = usernameAvailable ? "✓ Username tersedia" : "✕ Username tidak tersedia";
+      status.className = usernameAvailable ? "mt-1.5 text-xs text-emerald-400" : "mt-1.5 text-xs text-rose-400";
+    } catch (_) {
+      if (sequence !== usernameCheckSequence) return;
+      status.textContent = "Tidak dapat memeriksa. Coba lagi.";
+      status.className = "mt-1.5 text-xs text-amber-400";
+    }
+  }
+  document.getElementById("register-username")?.addEventListener("input", () => {
+    clearTimeout(usernameCheckTimer);
+    usernameAvailable = false; usernameCheckValue = "";
+    const value = document.getElementById("register-username").value;
+    usernameCheckTimer = setTimeout(() => checkUsernameAvailability(value), 450);
+  });
 
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3589,10 +3643,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  document.getElementById("register-btn")?.addEventListener("click", () => {
-    document.getElementById("register-panel")?.classList.remove("hidden");
-    document.getElementById("login-error")?.classList.add("hidden");
-  });
+  document.getElementById("register-btn")?.addEventListener("click", showRegisterView);
   document.getElementById("register-cancel-btn")?.addEventListener("click", closeRegisterPanel);
 
   document.getElementById("register-form")?.addEventListener("submit", async (e) => {
@@ -3604,6 +3655,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const confirmPassword = document.getElementById("register-confirm-password").value;
     if (!AUTH_WORKER_URL) { showLoginMessage("Pendaftaran belum dapat digunakan karena backend username belum dipasang."); return; }
     if (!/^[a-z0-9][a-z0-9._-]{2,23}$/.test(username)) { showLoginMessage("Username harus 3–24 karakter, diawali huruf atau angka, dan hanya memakai huruf kecil, angka, titik, garis bawah, atau strip."); return; }
+    if (!usernameAvailable || usernameCheckValue !== username) { showLoginMessage("Pastikan username tersedia sebelum membuat akun."); return; }
     if (!email.includes("@")) { showLoginMessage("Masukkan alamat email yang valid."); return; }
     if (password.length < 6) { showLoginMessage("Kata sandi minimal 6 karakter."); return; }
     if (password !== confirmPassword) { showLoginMessage("Konfirmasi kata sandi tidak sama."); return; }
