@@ -2941,8 +2941,19 @@ function exportCsv() {
   URL.revokeObjectURL(url);
 }
 
+let releaseNotesModalShown = false;
+
 function checkBackgroundReleaseOnce() {
-  if (localStorage.getItem(RELEASE_NOTES_ID)) return;
+  if (releaseNotesModalShown) return;
+
+  // Check whether this exact app version has already been acknowledged.
+  // If browser storage is unavailable, still allow the notice to appear.
+  try {
+    if (localStorage.getItem(RELEASE_NOTES_ID) === "1") return;
+  } catch (err) {
+    console.warn("Status pemberitahuan versi tidak dapat dibaca:", err);
+  }
+
   const modal = document.getElementById("changelog-modal");
   const titleEl = document.getElementById("changelog-title");
   const listEl = document.getElementById("changelog-list");
@@ -2956,8 +2967,18 @@ function checkBackgroundReleaseOnce() {
       <li>Penataan ulang menu Pengelolaan dan Dashboard.</li>
     </ul>
   `;
+
+  releaseNotesModalShown = true;
   modal.classList.remove("hidden");
-  localStorage.setItem(RELEASE_NOTES_ID, "1");
+}
+
+function markReleaseNotesAsSeen() {
+  releaseNotesModalShown = true;
+  try {
+    localStorage.setItem(RELEASE_NOTES_ID, "1");
+  } catch (err) {
+    console.warn("Status pemberitahuan versi tidak dapat disimpan:", err);
+  }
 }
 
 function normalizeMaterialCode(rawCode) {
@@ -3393,6 +3414,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("update-available-banner")?.classList.add("hidden");
   });
   document.getElementById("close-changelog-btn")?.addEventListener("click", () => {
+    markReleaseNotesAsSeen();
     document.getElementById("changelog-modal")?.classList.add("hidden");
   });
 
