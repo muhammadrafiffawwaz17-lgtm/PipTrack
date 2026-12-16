@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.4";
+const APP_VERSION = "3.7.6";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1472,8 +1472,8 @@ function syncMoNumberPreview() {
   const suffixEl = document.getElementById("mo-suffix");
   const hiddenEl = document.getElementById("mo-number");
   if (prefixEl) prefixEl.textContent = prefix;
-  let suffix = String(suffixEl?.value || "").trim().toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
-  if (/^\d{1,4}$/.test(suffix)) suffix = suffix.padStart(4, "0");
+  let suffix = String(suffixEl?.value || "").trim().replace(/\D/g, "").slice(0, 4);
+  if (suffix) suffix = suffix.padStart(4, "0");
   if (suffixEl && suffixEl.value !== suffix) suffixEl.value = suffix;
   if (hiddenEl) hiddenEl.value = suffix ? `${prefix}${suffix}` : "";
 }
@@ -2143,7 +2143,7 @@ function closeMoManagementModal() {
   document.getElementById("mo-add-card")?.classList.remove("hidden");
   document.getElementById("mo-list-card")?.classList.add("hidden");
   document.body.classList.remove("drawer-open");
-  switchTab(moManagerReturnTab || "dashboard");
+  switchTab("mo-list");
 }
 
 function renderMoList() {
@@ -3330,6 +3330,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-date")?.addEventListener("change", syncMoNumberPreview);
   document.getElementById("mo-date")?.addEventListener("input", syncMoNumberPreview);
   document.getElementById("mo-suffix")?.addEventListener("input", syncMoNumberPreview);
+  document.getElementById("mo-suffix")?.addEventListener("blur", syncMoNumberPreview);
   if (document.getElementById("reject-date")) document.getElementById("reject-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
@@ -3433,7 +3434,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bomCodeInput?.addEventListener("input", () => fillBomMasterFields("code"));
   bomCodeInput?.addEventListener("change", () => fillBomMasterFields("code"));
   bomNameInput?.addEventListener("input", refreshBomSuggestions);
-  bomNameInput?.addEventListener("change", () => fillBomMasterFields("name"));
+  // Nama hanya menampilkan saran; tidak mengubah kode/spesifikasi sebelum dipilih secara eksplisit.
   refreshBomSuggestions();
 
   const bomUsageSel = document.getElementById("bom-usage-qty");
@@ -3839,17 +3840,18 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("bom-usage-custom").value = "";
     document.getElementById("bom-usage-custom").classList.add("hidden");
     document.getElementById("bom-initial-stock").value = "0";
-    document.getElementById("bom-add-panel")?.classList.add("hidden");
-    const addBomButton = document.getElementById("bom-open-add-btn"); if (addBomButton) addBomButton.textContent = "+ Tambah Material";
     renderAll();
     showActionToast(`Berhasil menambahkan material [${code}] ${name}`);
   });
 
-  document.getElementById("bom-open-add-btn")?.addEventListener("click", () => {
-    const panel = document.getElementById("bom-add-panel");
-    panel?.classList.toggle("hidden");
-    const button = document.getElementById("bom-open-add-btn");
-    if (button) button.textContent = panel?.classList.contains("hidden") ? "+ Tambah Material" : "Tutup Formulir";
+  document.getElementById("bom-open-list-btn")?.addEventListener("click", () => {
+    document.getElementById("bom-list-card")?.classList.remove("hidden");
+    document.body.classList.add("drawer-open");
+    renderBomMaterials();
+  });
+  document.getElementById("bom-close-list-btn")?.addEventListener("click", () => {
+    document.getElementById("bom-list-card")?.classList.add("hidden");
+    document.body.classList.remove("drawer-open");
   });
   document.getElementById("bom-view-model-filter")?.addEventListener("change", renderBomMaterials);
   document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
@@ -3866,7 +3868,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncMoNumberPreview();
     const date = document.getElementById("mo-date").value || todayISO();
     const suffix = (document.getElementById("mo-suffix")?.value || "").trim().toUpperCase();
-    if (suffix.length !== 4) {
+    if (!/^\d{4}$/.test(suffix)) {
       showActionToast("Masukkan 4 digit terakhir Nomor MO terlebih dahulu (contoh: 0010).", "warning");
       document.getElementById("mo-suffix")?.focus();
       return;
