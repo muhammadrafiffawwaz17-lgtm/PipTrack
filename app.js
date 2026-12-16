@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.0";
+const APP_VERSION = "3.7.1";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -2144,20 +2144,25 @@ function closeMoMaterialsModal() {
 }
 
 
-function openMoManagementModal() {
+function openMoManagementModal(view = "add") {
   const panel = document.getElementById("tab-mo-list");
-  if (!panel) return;
+  const addCard = document.getElementById("mo-add-card");
+  const listCard = document.getElementById("mo-list-card");
+  if (!panel || !addCard || !listCard) return;
   panel.classList.remove("hidden");
   panel.classList.add("fixed", "inset-2", "sm:inset-6", "z-[80]", "overflow-y-auto", "rounded-2xl", "bg-[#060a12]", "border", "border-sky-500/40", "shadow-2xl", "p-2", "sm:p-4");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  if (!document.getElementById("mo-manager-modal-close")) {
-    const close = document.createElement("button");
-    close.id = "mo-manager-modal-close"; close.type = "button"; close.textContent = "✕ Tutup";
-    close.className = "sticky top-0 ml-auto z-10 block mb-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white text-xs font-bold";
+  panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
+  addCard.classList.toggle("hidden", view !== "add");
+  listCard.classList.toggle("hidden", view !== "list");
+  const closeId = "mo-manager-modal-close";
+  let close = document.getElementById(closeId);
+  if (!close) {
+    close = document.createElement("button"); close.id = closeId; close.type = "button";
     close.addEventListener("click", closeMoManagementModal);
     panel.prepend(close);
   }
+  close.textContent = "✕ Tutup";
+  close.className = "sticky top-0 ml-auto z-10 block mb-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white text-xs font-bold";
   document.body.classList.add("drawer-open");
 }
 function closeMoManagementModal() {
@@ -2167,6 +2172,8 @@ function closeMoManagementModal() {
   panel.classList.remove("fixed", "inset-2", "sm:inset-6", "z-[80]", "overflow-y-auto", "rounded-2xl", "bg-[#060a12]", "border", "border-sky-500/40", "shadow-2xl", "p-2", "sm:p-4");
   panel.removeAttribute("role"); panel.removeAttribute("aria-modal");
   document.getElementById("mo-manager-modal-close")?.remove();
+  document.getElementById("mo-add-card")?.classList.remove("hidden");
+  document.getElementById("mo-list-card")?.classList.add("hidden");
   document.body.classList.remove("drawer-open");
 }
 
@@ -2252,9 +2259,10 @@ function renderMoList() {
   });
 }
 
+let historyVisibleCount = 10;
 function renderHistory() {
-  const tbody = document.getElementById("history-tbody");
-  if (!tbody) return;
+  const host = document.getElementById("history-tbody");
+  if (!host) return;
   const query = (document.getElementById("history-search")?.value || "").toLowerCase().trim();
   const filtered = [...(state.logs || [])]
     .sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")))
@@ -2262,71 +2270,39 @@ function renderHistory() {
       const materials = (l.deductions || []).map(d => `${d.code} ${d.name}`).join(" ").toLowerCase();
       return !query || String(l.modelName || "").toLowerCase().includes(query) || String(l.date || "").toLowerCase().includes(query) || materials.includes(query);
     });
-  if (!filtered.length) {
-    tbody.innerHTML = `<div class="py-8 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</div>`;
-    return;
-  }
-  tbody.innerHTML = filtered.map(l => {
+  const visible = filtered.slice(0, historyVisibleCount);
+  if (!visible.length) host.innerHTML = `<div class="py-8 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</div>`;
+  else host.innerHTML = visible.map(l => {
     const production = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
     const materialHtml = (l.deductions || []).length ? l.deductions.map(d => `<span class="inline-flex mr-1 mb-1 px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-mono text-amber-300">${escapeHtml(d.code)}: -${Number(d.usedQty || 0)}</span>`).join("") : `<span class="text-xs text-slate-500">Tidak ada pemakaian material</span>`;
-    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:p-4 space-y-3"><div class="flex items-start justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white break-words">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-1">${escapeHtml(l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><button type="button" data-del-log="${escapeHtml(l.id)}" class="shrink-0 text-xs px-3 py-2 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok sebelumnya</p><p class="font-mono text-sm text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok hari ini</p><p class="font-mono text-sm text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-sm text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Hasil produksi</p><p class="font-mono text-sm font-bold text-emerald-400">+${production}</p></div></div><div><p class="text-[10px] text-slate-500 mb-1">Material terpakai (BOM)</p><div>${materialHtml}</div></div></article>`;
+    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
   }).join("");
-
-  tbody.querySelectorAll("[data-del-log]").forEach((btn) => {
+  const more = document.getElementById("history-load-more");
+  if (more) { more.classList.toggle("hidden", filtered.length <= historyVisibleCount); more.textContent = `Muat lainnya (${filtered.length-historyVisibleCount})`; }
+  host.querySelectorAll("[data-del-log]").forEach(btn => {
     btn.addEventListener("click", async () => {
       const logId = btn.getAttribute("data-del-log");
-      const target = state.logs.find((item) => item.id === logId);
+      const target = state.logs.find(item => item.id === logId);
       if (!target) return;
-
-      const effectiveProd =
-        target.manualOverride !== null && target.manualOverride !== undefined
-          ? Number(target.manualOverride)
-          : Number(target.production || 0);
-
-      const dedInfo = (target.deductions || []).length
-        ? target.deductions.map((d) => `${d.code} (+${Number(d.usedQty || 0)} pcs)`).join(", ")
-        : "tidak ada pemotongan BOM";
-
-      const ok = await openThemedConfirm({
-        badge: "Konfirmasi Hapus Transaksi",
-        title: `Hapus Transaksi ${target.modelName} (${target.date})?`,
-        message: `Hasil produksi (+${effectiveProd} unit) akan dihapus. Stok barang jadi model akan dikembalikan ke ${Number(target.prevStock || 0)} unit dan stok material BOM (${dedInfo}) akan dikembalikan seperti semula.`
-      });
+      const effectiveProd = target.manualOverride !== null && target.manualOverride !== undefined ? Number(target.manualOverride) : Number(target.production || 0);
+      const dedInfo = (target.deductions || []).length ? target.deductions.map(d => `${d.code} (+${Number(d.usedQty || 0)} pcs)`).join(", ") : "tidak ada pemotongan BOM";
+      const ok = await openThemedConfirm({ badge:"Konfirmasi Hapus Transaksi", title:`Hapus Transaksi ${target.modelName} (${target.date})?`, message:`Hasil produksi (+${effectiveProd} unit) akan dihapus. Stok barang jadi model akan dikembalikan ke ${Number(target.prevStock || 0)} unit dan stok material BOM (${dedInfo}) akan dikembalikan seperti semula.` });
       if (!ok) return;
-
-      // 1. Kembalikan seluruh stok material BOM yang terpotong pada transaksi ini
-      if (Array.isArray(target.deductions)) {
-        for (const d of target.deductions) {
-          const bomItem = state.bomMaterials.find(
-            (b) => (d.bomId && b.id === d.bomId) || (b.modelId === target.modelId && b.code === d.code)
-          );
-          if (bomItem) {
-            bomItem.stock = Number(bomItem.stock || 0) + Number(d.usedQty || 0);
-            await persistDoc("piptrack_bom_materials", bomItem);
-          }
-        }
+      if (Array.isArray(target.deductions)) for (const d of target.deductions) {
+        const bomItem = state.bomMaterials.find(b => (d.bomId && b.id === d.bomId) || (b.modelId === target.modelId && b.code === d.code));
+        if (bomItem) { bomItem.stock = Number(bomItem.stock || 0) + Number(d.usedQty || 0); await persistDoc("piptrack_bom_materials", bomItem); }
       }
-
-      // 2. Hapus transaksi dari daftar log
-      state.logs = state.logs.filter((item) => item.id !== logId);
+      state.logs = state.logs.filter(item => item.id !== logId);
       await deleteDocCloud("piptrack_logs", logId);
-
-      // 3. Kembalikan stok barang jadi model ke posisi sebelum transaksi ini
-      const model = state.models.find((m) => m.id === target.modelId || m.name === target.modelName);
+      const model = state.models.find(m => m.id === target.modelId || m.name === target.modelName);
       if (model) {
-        const remainingModelLogs = state.logs.filter(
-          (l) => l.modelId === model.id && Number(l.cycle || 1) === Number(model.cycle || 1)
-        );
-        if (remainingModelLogs.length > 0) {
-          model.currentStock = Number(remainingModelLogs[0].todayStock ?? target.prevStock ?? 0);
-        } else {
-          model.currentStock = Number(target.prevStock || 0);
-        }
+        const remainingModelLogs = state.logs.filter(l => l.modelId === model.id && Number(l.cycle || 1) === Number(model.cycle || 1));
+        model.currentStock = remainingModelLogs.length > 0
+          ? Number(remainingModelLogs[0].todayStock ?? target.prevStock ?? 0)
+          : Number(target.prevStock || 0);
         await persistDoc("piptrack_models", model);
       }
-
-      renderAll();
-      showActionToast(`Transaksi ${target.modelName} dihapus & seluruh stok dikembalikan seperti semula!`);
+      renderAll(); showActionToast(`Transaksi ${target.modelName} dihapus & seluruh stok dikembalikan seperti semula!`);
     });
   });
 }
@@ -2981,10 +2957,10 @@ function checkBackgroundReleaseOnce() {
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li>Grafik target dan hasil produksi dipisahkan per model aktif.</li>
+      <li>Grafik batang dan garis menggabungkan semua model aktif dalam satu grafik dengan warna dan legenda per model.</li>
       <li>Stok sebelumnya mengikuti catatan terakhir model sebelum tanggal laporan.</li>
-      <li>Riwayat transaksi lebih ringkas dan diurutkan dari yang terbaru.</li>
-      <li>Manajemen MO dibuka melalui jendela khusus; MO selesai dipisahkan ke arsip.</li>
+      <li>Riwayat transaksi diringkas, rincian material dapat dibuka saat diperlukan, dan daftar dimuat 10 transaksi per tahap.</li>
+      <li>Tambah MO dan Daftar MO ditampilkan terpisah agar tidak bertumpuk; konfirmasi hapus berada di lapisan paling depan.</li>
       <li>Model diarsipkan tanpa menghapus riwayat, MO, atau BOM.</li>
     </ul>
   `;
@@ -3424,15 +3400,16 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document.getElementById("quick-bom-btn")?.addEventListener("click", () => switchTab("materials"));
-  document.getElementById("quick-mo-btn")?.addEventListener("click", openMoManagementModal);
+  document.getElementById("quick-mo-btn")?.addEventListener("click", () => openMoManagementModal("add"));
   document.getElementById("quick-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("dash-to-bom-btn")?.addEventListener("click", () => switchTab("materials"));
   document.getElementById("dash-to-report-btn")?.addEventListener("click", () => switchTab("report"));
-  document.getElementById("jump-mo-btn")?.addEventListener("click", openMoManagementModal);
+  document.getElementById("jump-mo-btn")?.addEventListener("click", () => openMoManagementModal("add"));
   document.getElementById("dash-to-prod-log-btn")?.addEventListener("click", () => switchTab("production-log"));
   document.getElementById("jump-add-model-btn")?.addEventListener("click", () => switchTab("add-model"));
   document.getElementById("mo-to-report-btn")?.addEventListener("click", () => switchTab("report"));
-  document.getElementById("report-to-mo-btn")?.addEventListener("click", openMoManagementModal);
+  document.getElementById("report-to-mo-btn")?.addEventListener("click", () => openMoManagementModal("add"));
+  document.getElementById("open-mo-list-view-btn")?.addEventListener("click", () => openMoManagementModal("list"));
   document.getElementById("install-app-btn")?.addEventListener("click", triggerInstallApp);
   document.getElementById("check-update-btn")?.addEventListener("click", () => {
     closeDrawer();
@@ -4261,7 +4238,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  document.getElementById("history-search").addEventListener("input", renderHistory);
+  document.getElementById("history-search").addEventListener("input", () => { historyVisibleCount = 10; renderHistory(); });
+  document.getElementById("history-load-more")?.addEventListener("click", () => { historyVisibleCount += 10; renderHistory(); });
   document.getElementById("export-csv-btn").addEventListener("click", () => {
     exportCsv();
     closeDrawer();
@@ -4295,36 +4273,44 @@ function renderDashboardProductionChart() {
     const date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
     days.push({ date, label: d.toLocaleDateString("id-ID", { day:"2-digit", month:"short" }) });
   }
-  const activeWithData = models.filter(model => targets.some(t => String(t.modelId) === String(model.id)) || logs.some(l => String(l.modelId) === String(model.id)));
-  if (!activeWithData.length) {
-    const empty = '<p class="text-xs text-slate-500">Belum ada data harian per model aktif. Atur target dan catat hasil produksi.</p>';
-    barHost.innerHTML = empty; lineHost.innerHTML = empty; return;
-  }
-  const renderModel = (model, mode) => {
-    const values = days.map(day => ({
+  const palette = ["#22d3ee", "#a78bfa", "#34d399", "#fbbf24", "#fb7185", "#60a5fa", "#f472b6", "#a3e635", "#2dd4bf", "#c084fc"];
+  const series = models.map((model, index) => ({
+    model, color: palette[index % palette.length],
+    values: days.map(day => ({
       ...day,
       target: targets.filter(t => String(t.date || "") === day.date && String(t.modelId) === String(model.id)).reduce((sum,t) => sum + Math.max(0, Number(t.target) || 0), 0),
       actual: logs.filter(l => String(l.date || "") === day.date && String(l.modelId) === String(model.id)).reduce((sum,l) => sum + Math.max(0, getEffectiveLogProduction(l)), 0)
-    }));
-    const max = Math.max(1, ...values.map(v => Math.max(v.target,v.actual))) * 1.15;
-    const W=700,H=230,L=48,R=12,T=14,B=42,plotH=H-T-B,plotW=W-L-R;
-    const y = v => T + plotH - (v/max)*plotH;
-    const grid = [0,.25,.5,.75,1].map(f => { const yy=T+plotH-plotH*f; return `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#334155"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(max*f).toLocaleString("id-ID")}</text>`; }).join("");
-    const groupW=plotW/values.length;
-    let marks='';
-    if(mode==='bar'){
-      const barW=Math.min(22,groupW*.28);
-      marks=values.map((v,i)=>{const cx=L+groupW*(i+.5),ty=y(v.target),ay=y(v.actual);return `<rect x="${cx-barW-2}" y="${ty}" width="${barW}" height="${Math.max(0,T+plotH-ty)}" rx="3" fill="#64748b"><title>${v.label}: Target ${v.target}</title></rect><rect x="${cx+2}" y="${ay}" width="${barW}" height="${Math.max(0,T+plotH-ay)}" rx="3" fill="#22d3ee"><title>${v.label}: Aktual ${v.actual}</title></rect><text x="${cx}" y="${H-18}" text-anchor="middle" fill="#cbd5e1" font-size="10">${v.label}</text>`;}).join('');
-    } else {
-      const pts=k=>values.map((v,i)=>({x:L+groupW*(i+.5),y:y(v[k]),value:v[k]}));
-      const a=pts('target'),b=pts('actual'),poly=p=>p.map(q=>`${q.x},${q.y}`).join(' ');
-      const dots=(p,c)=>p.map((q,i)=>`<circle cx="${q.x}" cy="${q.y}" r="4" fill="${c}" stroke="#0f172a" stroke-width="2"><title>${values[i].label}: ${q.value} unit</title></circle>`).join('');
-      marks=`<polyline points="${poly(a)}" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/><polyline points="${poly(b)}" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>${dots(a,'#94a3b8')}${dots(b,'#22d3ee')}${values.map((v,i)=>`<text x="${L+groupW*(i+.5)}" y="${H-18}" text-anchor="middle" fill="#cbd5e1" font-size="10">${v.label}</text>`).join('')}`;
-    }
-    return `<section class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 mb-3"><div class="flex items-center justify-between gap-2 mb-2"><h4 class="text-xs font-bold text-white">${escapeHtml(model.name || 'Model')}</h4><span class="text-[10px] text-slate-500">7 hari terakhir</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik ${mode==='bar'?'batang':'garis'} target dan aktual ${escapeHtml(model.name||'model')}" class="w-full h-auto">${grid}${marks}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span>■ Target</span><span class="text-cyan-300">■ Aktual</span></div></section>`;
-  };
-  barHost.innerHTML = activeWithData.map(m => renderModel(m,'bar')).join('');
-  lineHost.innerHTML = activeWithData.map(m => renderModel(m,'line')).join('');
+    }))
+  })).filter(s => s.values.some(v => v.target || v.actual));
+  if (!series.length) {
+    const empty = '<p class="text-xs text-slate-500">Belum ada data harian per model aktif. Atur target dan catat hasil produksi.</p>';
+    barHost.innerHTML = empty; lineHost.innerHTML = empty; return;
+  }
+  const W=900,H=270,L=48,R=14,T=16,B=48,plotH=H-T-B,plotW=W-L-R;
+  const max = Math.max(1, ...series.flatMap(s => s.values.flatMap(v => [v.target,v.actual]))) * 1.12;
+  const y = v => T + plotH - (v/max)*plotH;
+  const grid = [0,.25,.5,.75,1].map(f => { const yy=T+plotH-plotH*f; return `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#334155" stroke-dasharray="3 4"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(max*f).toLocaleString("id-ID")}</text>`; }).join("");
+  const groupW=plotW/days.length;
+  const barW=Math.max(2,Math.min(10,groupW/(series.length*2.4)));
+  let bars='';
+  days.forEach((day,di)=>{
+    const center=L+groupW*(di+.5);
+    const clusterW=series.length*barW*2;
+    series.forEach((s,si)=>{
+      const v=s.values[di], x=center-clusterW/2+si*barW*2;
+      const ty=y(v.target), ay=y(v.actual), base=T+plotH;
+      bars += `<rect x="${x}" y="${ty}" width="${barW-1}" height="${Math.max(0,base-ty)}" rx="2" fill="${s.color}" opacity=".35"><title>${escapeHtml(s.model.name)} · ${day.label}: Target ${v.target}</title></rect><rect x="${x+barW}" y="${ay}" width="${barW-1}" height="${Math.max(0,base-ay)}" rx="2" fill="${s.color}"><title>${escapeHtml(s.model.name)} · ${day.label}: Aktual ${v.actual}</title></rect>`;
+    });
+  });
+  const xLabels=days.map((d,i)=>`<text x="${L+groupW*(i+.5)}" y="${H-20}" text-anchor="middle" fill="#cbd5e1" font-size="10">${d.label}</text>`).join("");
+  barHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik gabungan target dan aktual seluruh model selama tujuh hari" class="w-full h-auto">${grid}${bars}${xLabels}</svg><div class="flex flex-wrap gap-x-3 gap-y-1 mt-2">${series.map(s=>`<span class="inline-flex items-center gap-1.5 text-[10px] text-slate-300"><i class="w-2 h-2 rounded-sm" style="background:${s.color}"></i>${escapeHtml(s.model.name)}</span>`).join('')}</div><p class="text-[10px] text-slate-500 mt-1">Warna menunjukkan model; batang transparan = target, batang penuh = aktual.</p>`;
+  const lines = series.map(s => {
+    const pts=s.values.map((v,i)=>({x:L+groupW*(i+.5), target:y(v.target), actual:y(v.actual), tv:v.target, av:v.actual}));
+    const poly=key=>pts.map(p=>`${p.x},${p[key]}`).join(' ');
+    const dots=key=>pts.map((p,i)=>`<circle cx="${p.x}" cy="${p[key]}" r="3.5" fill="${s.color}" stroke="#0f172a" stroke-width="1.5"><title>${escapeHtml(s.model.name)} · ${days[i].label}: ${key==='target'?'Target':'Aktual'} ${p[key==='target'?'tv':'av']}</title></circle>`).join('');
+    return `<polyline points="${poly('target')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-dasharray="5 4" opacity=".55"/><polyline points="${poly('actual')}" fill="none" stroke="${s.color}" stroke-width="2.8" stroke-linecap="round"/>${dots('target')}${dots('actual')}`;
+  }).join('');
+  lineHost.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik garis gabungan tren target dan aktual seluruh model" class="w-full h-auto">${grid}${lines}${xLabels}</svg><div class="flex flex-wrap gap-x-3 gap-y-1 mt-2">${series.map(s=>`<span class="inline-flex items-center gap-1.5 text-[10px] text-slate-300"><i class="w-2 h-2 rounded-full" style="background:${s.color}"></i>${escapeHtml(s.model.name)}</span>`).join('')}</div><p class="text-[10px] text-slate-500 mt-1">Garis putus-putus = target; garis penuh = aktual.</p>`;
 }
 
 function renderDailyProgress() {

@@ -9,7 +9,7 @@ Aplikasi web manajemen produksi dan stok multi-model dengan antarmuka modern, du
 - `README.md`
 
 
-## PipTrack v3.7.0 — pembaruan antarmuka dan alur produksi
+## PipTrack v3.7.1 — pembaruan antarmuka dan alur produksi
 
 - Grafik target dan aktual ditampilkan terpisah untuk setiap model aktif.
 - Stok sebelumnya mengikuti transaksi terakhir model pada tanggal sebelum tanggal laporan.
