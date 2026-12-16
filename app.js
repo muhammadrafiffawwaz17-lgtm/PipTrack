@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.7";
+const APP_VERSION = "3.7.8";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1545,10 +1545,16 @@ function openThemedConfirm({
 
     titleEl.textContent = title;
     msgEl.textContent = message;
+    modal.style.display = "flex";
+    modal.style.pointerEvents = "auto";
+    modal.setAttribute("aria-hidden", "false");
     modal.classList.remove("hidden");
 
     const cleanup = (result) => {
       modal.classList.add("hidden");
+      modal.style.display = "none";
+      modal.style.pointerEvents = "none";
+      modal.setAttribute("aria-hidden", "true");
       okBtn.removeEventListener("click", onOk);
       cancelBtn.removeEventListener("click", onCancel);
       modal.removeEventListener("click", onBackdrop);
@@ -2068,7 +2074,11 @@ function openMoMaterialsModal(groupKey) {
       state.moList = state.moList.filter((item) => item.id !== id);
       await deleteDocCloud("piptrack_mo_list", id);
       renderAll();
-      openMoMaterialsModal(groupKey);
+      const remainingInGroup = state.moList.some((item) =>
+        item.moNumber === target.moNumber && item.modelId === target.modelId && item.date === target.date
+      );
+      if (remainingInGroup) openMoMaterialsModal(groupKey);
+      else closeMoMaterialsModal();
       showActionToast(`Material ${target.materialCode} dihapus & stok dikembalikan -${addedQty} pcs`, "info");
     });
   });
@@ -3131,17 +3141,17 @@ function hideActionToast() {
   const toast = document.getElementById("action-success-toast");
   const card = document.getElementById("action-toast-card");
   if (!toast) return;
-  if (card) {
-    card.classList.remove("animate-pop-in");
-    card.classList.add("animate-pop-out");
+  if (actionToastTimer) {
+    clearTimeout(actionToastTimer);
+    actionToastTimer = null;
   }
-  setTimeout(() => {
-    toast.classList.add("hidden");
-    if (card) {
-      card.classList.remove("animate-pop-out");
-      card.classList.add("animate-pop-in");
-    }
-  }, 200);
+  // Remove the full-screen backdrop immediately so it can never leave the app blurred.
+  toast.classList.add("hidden");
+  toast.style.display = "none";
+  toast.style.backdropFilter = "none";
+  toast.style.pointerEvents = "none";
+  toast.setAttribute("aria-hidden", "true");
+  if (card) card.classList.remove("animate-pop-out", "animate-pop-in");
 }
 
 function showActionToast(message, tone = "success") {
@@ -3188,6 +3198,10 @@ function showActionToast(message, tone = "success") {
   }
 
   toast.classList.remove("hidden");
+  toast.style.display = "flex";
+  toast.style.backdropFilter = "blur(12px)";
+  toast.style.pointerEvents = "auto";
+  toast.setAttribute("aria-hidden", "false");
 
   if (actionToastTimer) clearTimeout(actionToastTimer);
   actionToastTimer = setTimeout(() => {
