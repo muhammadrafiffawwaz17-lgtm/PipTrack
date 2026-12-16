@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.9";
+const APP_VERSION = "3.8.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -254,7 +254,32 @@ function clearSavedSession() {
 }
 
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  // Gunakan tanggal lokal perangkat, bukan UTC. toISOString() dapat
+  // menghasilkan tanggal kemarin pada zona waktu UTC+ (mis. Indonesia).
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+let piptrackLastAutoDate = todayISO();
+function refreshDefaultDateInputs() {
+  const currentToday = todayISO();
+  if (currentToday === piptrackLastAutoDate) return;
+  document.querySelectorAll('input[type="date"]').forEach((input) => {
+    // Perbarui hanya nilai default yang masih menunjuk tanggal otomatis lama.
+    // Tanggal transaksi lama atau tanggal yang dipilih pengguna tetap dipertahankan.
+    if (input.value === piptrackLastAutoDate) input.value = currentToday;
+  });
+  piptrackLastAutoDate = currentToday;
+}
+
+if (typeof document !== "undefined") {
+  window.addEventListener("focus", refreshDefaultDateInputs);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshDefaultDateInputs();
+  });
 }
 
 function getActiveUserId() {
