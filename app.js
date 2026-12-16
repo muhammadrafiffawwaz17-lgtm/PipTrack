@@ -1515,7 +1515,8 @@ function syncMoNumberPreview() {
   const suffixEl = document.getElementById("mo-suffix");
   const hiddenEl = document.getElementById("mo-number");
   if (prefixEl) prefixEl.textContent = prefix;
-  const suffix = String(suffixEl?.value || "").trim().toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
+  let suffix = String(suffixEl?.value || "").trim().toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
+  if (/^\d{1,4}$/.test(suffix)) suffix = suffix.padStart(4, "0");
   if (suffixEl && suffixEl.value !== suffix) suffixEl.value = suffix;
   if (hiddenEl) hiddenEl.value = suffix ? `${prefix}${suffix}` : "";
 }
@@ -1702,23 +1703,25 @@ function renderBomMaterials() {
 
   const filterSel = document.getElementById("bom-view-model-filter");
   if (filterSel) {
-    const prevVal = filterSel.value || "ALL";
-    filterSel.innerHTML = `<option value="ALL">Semua Model (${state.models.length})</option>`;
-    state.models.forEach((m) => {
+    const prevVal = filterSel.value;
+    filterSel.innerHTML = `<option value="">Pilih model</option>`;
+    state.models.filter(m => m && m.active !== false).forEach((m) => {
       const opt = document.createElement("option");
       opt.value = m.id;
       opt.textContent = m.name;
       filterSel.appendChild(opt);
     });
-    if (prevVal === "ALL" || state.models.some((m) => m.id === prevVal)) {
-      filterSel.value = prevVal;
-    }
+    const selected = state.models.some(m => String(m.id) === String(prevVal)) ? prevVal : (state.models.find(m => m && m.active !== false)?.id || "");
+    filterSel.value = selected;
   }
 
   const activeFilterId = filterSel ? filterSel.value : modelFilterVal;
+  const selectedModel = state.models.find(m => String(m.id) === String(activeFilterId));
+  const selectedLabel = document.getElementById("bom-selected-model-label");
+  if (selectedLabel) selectedLabel.textContent = selectedModel ? `Model dipilih: ${selectedModel.name}` : "Pilih model untuk melihat materialnya.";
 
   const filtered = state.bomMaterials.filter((b) => {
-    if (activeFilterId !== "ALL" && b.modelId !== activeFilterId) return false;
+    if (!activeFilterId || String(b.modelId) !== String(activeFilterId)) return false;
     if (!q) return true;
     return (
       (b.code || "").toLowerCase().includes(q) ||
@@ -1732,7 +1735,7 @@ function renderBomMaterials() {
   const seenGroupKeys = new Set();
 
   state.models.forEach((m) => {
-    if (activeFilterId !== "ALL" && m.id !== activeFilterId) return;
+    if (!activeFilterId || String(m.id) !== String(activeFilterId)) return;
     const items = filtered.filter((b) => b.modelId === m.id);
     if (items.length > 0 || (!q && activeFilterId === m.id)) {
       groups.push({
@@ -1745,7 +1748,7 @@ function renderBomMaterials() {
     }
   });
 
-  filtered.forEach((b) => {
+  filtered.filter(b => !activeFilterId || String(b.modelId) === String(activeFilterId)).forEach((b) => {
     const key = b.modelId || b.modelName || "Lainnya";
     if (!seenGroupKeys.has(key)) {
       const items = filtered.filter((x) => (x.modelId || x.modelName || "Lainnya") === key);
@@ -1759,6 +1762,10 @@ function renderBomMaterials() {
     }
   });
 
+  if (!activeFilterId) {
+    container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-400">Tambahkan atau aktifkan model terlebih dahulu untuk melihat BOM.</div>`;
+    return;
+  }
   if (!groups.length) {
     container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
       Tidak ada material terdaftar yang cocok dengan pencarian/filter saat ini.
@@ -2144,11 +2151,15 @@ function closeMoMaterialsModal() {
 }
 
 
+let moManagerReturnTab = "dashboard";
 function openMoManagementModal(view = "add") {
   const panel = document.getElementById("tab-mo-list");
   const addCard = document.getElementById("mo-add-card");
   const listCard = document.getElementById("mo-list-card");
   if (!panel || !addCard || !listCard) return;
+  const visibleTab = [...document.querySelectorAll(".tab-panel")].find(el => !el.classList.contains("hidden") && el.id !== "tab-mo-list");
+  if (visibleTab) moManagerReturnTab = visibleTab.id.replace("tab-", "");
+  else if (!moManagerReturnTab || moManagerReturnTab === "mo-list") moManagerReturnTab = "dashboard";
   panel.classList.remove("hidden");
   panel.classList.add("fixed", "inset-2", "sm:inset-6", "z-[80]", "overflow-y-auto", "rounded-2xl", "bg-[#060a12]", "border", "border-sky-500/40", "shadow-2xl", "p-2", "sm:p-4");
   panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
@@ -2175,6 +2186,7 @@ function closeMoManagementModal() {
   document.getElementById("mo-add-card")?.classList.remove("hidden");
   document.getElementById("mo-list-card")?.classList.add("hidden");
   document.body.classList.remove("drawer-open");
+  switchTab(moManagerReturnTab || "dashboard");
 }
 
 function renderMoList() {
@@ -3401,7 +3413,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("quick-bom-btn")?.addEventListener("click", () => switchTab("materials"));
   document.getElementById("quick-mo-btn")?.addEventListener("click", () => openMoManagementModal("add"));
-  document.getElementById("quick-report-btn")?.addEventListener("click", () => switchTab("report"));
+  document.getElementById("quick-report-btn")?.addEventListener("click", () => switchTab("production-log"));
   document.getElementById("dash-to-bom-btn")?.addEventListener("click", () => switchTab("materials"));
   document.getElementById("dash-to-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("jump-mo-btn")?.addEventListener("click", () => openMoManagementModal("add"));
@@ -3870,10 +3882,18 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("bom-usage-custom").value = "";
     document.getElementById("bom-usage-custom").classList.add("hidden");
     document.getElementById("bom-initial-stock").value = "0";
+    document.getElementById("bom-add-panel")?.classList.add("hidden");
+    const addBomButton = document.getElementById("bom-open-add-btn"); if (addBomButton) addBomButton.textContent = "+ Tambah Material";
     renderAll();
     showActionToast(`Berhasil menambahkan material [${code}] ${name}`);
   });
 
+  document.getElementById("bom-open-add-btn")?.addEventListener("click", () => {
+    const panel = document.getElementById("bom-add-panel");
+    panel?.classList.toggle("hidden");
+    const button = document.getElementById("bom-open-add-btn");
+    if (button) button.textContent = panel?.classList.contains("hidden") ? "+ Tambah Material" : "Tutup Formulir";
+  });
   document.getElementById("bom-view-model-filter")?.addEventListener("change", renderBomMaterials);
   document.getElementById("bom-search").addEventListener("input", renderBomMaterials);
   document.getElementById("mo-model-filter").addEventListener("change", renderMoMaterialDropdown);
