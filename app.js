@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.1";
+const APP_VERSION = "3.7.4";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -132,39 +132,20 @@ function showUpdateAvailableBanner(remoteVersionText) {
 async function setupAutoCacheAndSW() {
   hideUpdateAvailableBanner();
   try {
-    const savedVersion = localStorage.getItem(VERSION_KEY);
-    if (savedVersion !== APP_VERSION) {
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
-      localStorage.setItem(VERSION_KEY, APP_VERSION);
-    }
-
+    // Avoid clearing caches at startup. Old caches are removed by the new
+    // service worker only after successful activation.
     if ("serviceWorker" in navigator) {
-      const reg = await navigator.serviceWorker.register("./sw.js?v=" + APP_VERSION, {
-        updateViaCache: "none"
-      });
-
-      if (reg.waiting) {
-        pendingServiceWorker = reg.waiting;
-        checkForAppUpdate(false);
-      }
-
+      const reg = await navigator.serviceWorker.register("./sw.js?v=" + APP_VERSION, { updateViaCache: "none" });
+      if (reg.waiting && navigator.serviceWorker.controller) pendingServiceWorker = reg.waiting;
       reg.addEventListener("updatefound", () => {
-        const newWorker = reg.installing;
-        if (!newWorker) return;
-        newWorker.addEventListener("statechange", () => {
-          if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-            pendingServiceWorker = newWorker;
-            checkForAppUpdate(false);
-          }
+        const worker = reg.installing;
+        if (!worker) return;
+        worker.addEventListener("statechange", () => {
+          if (worker.state === "installed" && navigator.serviceWorker.controller) pendingServiceWorker = worker;
         });
       });
-
-      reg.update().catch(() => {});
+      await reg.update().catch(() => {});
     }
-
     checkForAppUpdate(false);
   } catch (err) {
     console.warn("Cache/SW sync info:", err);
@@ -173,103 +154,79 @@ async function setupAutoCacheAndSW() {
 
 async function checkForAppUpdate(manualClick = false) {
   try {
-    if ("caches" in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => !k.includes(APP_VERSION)).map((k) => caches.delete(k)));
-    }
-
     const res = await fetch("./manifest.json?ts=" + Date.now(), { cache: "no-store" });
     if (res.ok) {
       const remoteManifest = await res.json();
       const remoteVer = String(remoteManifest.version || "").trim();
       if (remoteVer && compareSemver(remoteVer, APP_VERSION) > 0) {
-        if (manualClick) {
-          await applyUpdateAndExitNotice();
-        } else {
-          showUpdateAvailableBanner(remoteVer);
-        }
+        if (manualClick) await applyUpdateAndExitNotice();
+        else showUpdateAvailableBanner(remoteVer);
         return;
-      } else {
-        hideUpdateAvailableBanner();
       }
+      hideUpdateAvailableBanner();
     }
-
-    if (manualClick) {
-      showActionToast(`Aplikasi sudah di versi terbaru (v${APP_VERSION})`, "info");
-    }
+    if (manualClick) showActionToast(`Aplikasi sudah di versi terbaru (v${APP_VERSION})`, "info");
   } catch (_) {
-    if (manualClick) {
-      showActionToast(`Tidak dapat memeriksa pembaruan (tetap di v${APP_VERSION})`, "warning");
-    }
+    if (manualClick) showActionToast(`Tidak dapat memeriksa pembaruan (tetap di v${APP_VERSION})`, "warning");
   }
 }
 
 async function applyUpdateAndExitNotice() {
-  if (currentUser && currentUser.email) {
-    saveActiveSession(currentUser.email, getActiveUserId(), isDemoMode);
-  }
+  if (window.__piptrackUpdateInProgress) return;
+  window.__piptrackUpdateInProgress = true;
+  if (currentUser && currentUser.email) saveActiveSession(currentUser.email, getActiveUserId(), isDemoMode);
 
+  const updateButton = document.getElementById("update-now-btn");
   const exitModal = document.getElementById("updating-exit-modal");
+  if (updateButton) { updateButton.disabled = true; updateButton.textContent = "Memperbarui…"; }
   if (exitModal) exitModal.classList.remove("hidden");
 
   try {
-    localStorage.removeItem("piptrack_release_seen_" + APP_VERSION);
-    localStorage.removeItem(VERSION_KEY);
-  } catch (_) {}
+    if (!("serviceWorker" in navigator)) throw new Error("Service Worker tidak didukung browser ini.");
+    const regs = await navigator.serviceWorker.getRegistrations();
+    let reg = regs.find((item) => item.scope === new URL("./", window.location.href).href);
+    if (!reg) reg = await navigator.serviceWorker.register("./sw.js?v=" + APP_VERSION, { updateViaCache: "none" });
+    await reg.update();
 
-  let reloadedByController = false;
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener(
-      "controllerchange",
-      () => {
-        if (reloadedByController) return;
-        reloadedByController = true;
-        const url = new URL(window.location.href);
-        url.searchParams.set("v", APP_VERSION);
-        url.searchParams.set("ts", Date.now());
-        window.location.replace(url.toString());
-      },
-      { once: true }
-    );
-  }
-
-  try {
-    if ("caches" in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+    const installing = reg.installing;
+    if (installing) {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("Unduhan pembaruan belum selesai. Silakan coba lagi.")), 25000);
+        const onState = () => {
+          if (installing.state === "installed" || installing.state === "activated") { clearTimeout(timeout); resolve(); }
+          if (installing.state === "redundant") { clearTimeout(timeout); reject(new Error("Pemasangan pembaruan gagal.")); }
+        };
+        installing.addEventListener("statechange", onState);
+        onState();
+      });
     }
-    if ("serviceWorker" in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      for (const reg of regs) {
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: "SKIP_WAITING" });
-        }
-        await reg.update().catch(() => {});
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: "SKIP_WAITING" });
-        }
-      }
-      if (pendingServiceWorker) {
-        pendingServiceWorker.postMessage({ type: "SKIP_WAITING" });
-      }
-    }
-  } catch (_) {}
 
-  try {
-    const baseDir = window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1);
-    await fetch(`${baseDir}manifest.json?ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
-    await fetch(`${baseDir}app.js?v=${APP_VERSION}&ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
-    await fetch(`${baseDir}index.html?v=${APP_VERSION}&ts=${Date.now()}`, { cache: "no-store" }).catch(() => {});
-  } catch (_) {}
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+        error ? reject(error) : resolve();
+      };
+      const onControllerChange = () => finish();
+      const timeout = setTimeout(() => finish(new Error("Pembaruan belum aktif. Coba lagi setelah koneksi stabil.")), 25000);
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      const waiting = reg.waiting || pendingServiceWorker;
+      if (waiting) waiting.postMessage({ type: "SKIP_WAITING" });
+      if (reg.active && navigator.serviceWorker.controller === reg.active) finish();
+    });
 
-  setTimeout(() => {
-    if (reloadedByController) return;
-    reloadedByController = true;
     const url = new URL(window.location.href);
-    url.searchParams.set("v", APP_VERSION);
-    url.searchParams.set("ts", Date.now());
+    url.searchParams.set("updated", String(Date.now()));
     window.location.replace(url.toString());
-  }, 1100);
+  } catch (err) {
+    window.__piptrackUpdateInProgress = false;
+    if (exitModal) exitModal.classList.add("hidden");
+    if (updateButton) { updateButton.disabled = false; updateButton.textContent = "Perbarui Sekarang"; }
+    showActionToast(err.message || "Pembaruan gagal. Silakan coba lagi.", "warning");
+  }
 }
 
 function saveActiveSession(email, uid, demoFlag) {
