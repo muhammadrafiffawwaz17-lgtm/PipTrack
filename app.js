@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.7.6";
+const APP_VERSION = "3.7.7";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -1472,10 +1472,13 @@ function syncMoNumberPreview() {
   const suffixEl = document.getElementById("mo-suffix");
   const hiddenEl = document.getElementById("mo-number");
   if (prefixEl) prefixEl.textContent = prefix;
-  let suffix = String(suffixEl?.value || "").trim().replace(/\D/g, "").slice(0, 4);
-  if (suffix) suffix = suffix.padStart(4, "0");
-  if (suffixEl && suffixEl.value !== suffix) suffixEl.value = suffix;
-  if (hiddenEl) hiddenEl.value = suffix ? `${prefix}${suffix}` : "";
+  let suffix = String(suffixEl?.value || "").replace(/\D/g, "").slice(0, 4);
+  if (suffixEl && suffixEl.value !== suffix) {
+    const caret = Math.min(suffixEl.selectionStart ?? suffix.length, suffix.length);
+    suffixEl.value = suffix;
+    try { suffixEl.setSelectionRange(caret, caret); } catch (_) {}
+  }
+  if (hiddenEl) hiddenEl.value = suffix.length === 4 ? `${prefix}${suffix}` : "";
 }
 
 function getMoTargetMaterials() {
@@ -3330,7 +3333,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-date")?.addEventListener("change", syncMoNumberPreview);
   document.getElementById("mo-date")?.addEventListener("input", syncMoNumberPreview);
   document.getElementById("mo-suffix")?.addEventListener("input", syncMoNumberPreview);
-  document.getElementById("mo-suffix")?.addEventListener("blur", syncMoNumberPreview);
+  document.getElementById("mo-suffix")?.addEventListener("blur", () => {
+    const suffixEl = document.getElementById("mo-suffix");
+    const digits = String(suffixEl?.value || "").replace(/\D/g, "").slice(0, 4);
+    if (suffixEl && digits.length > 0 && digits.length < 4) suffixEl.value = digits.padStart(4, "0");
+    syncMoNumberPreview();
+  });
   if (document.getElementById("reject-date")) document.getElementById("reject-date").value = today;
   document.getElementById("report-date").value = today;
   loadLocalState();
