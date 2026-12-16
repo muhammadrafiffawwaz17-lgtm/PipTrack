@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.6.1";
+const APP_VERSION = "3.7.0";
 const VERSION_KEY = "piptrack_installed_version";
 const RELEASE_NOTES_ID = "piptrack_release_seen_" + APP_VERSION;
 const LOCAL_STORAGE_KEY = "piptrack_local_state_v2";
@@ -51,8 +51,8 @@ const TAB_LABELS = {
   "daily-progress": "Progres Produksi",
   "target-settings": "Pengaturan Target",
   "production-log": "Laporan Produksi",
-  materials: "Master Material (BOM)",
-  "mo-list": "MO List / Material Datang",
+  materials: "BOM Material",
+  "mo-list": "Manajemen MO",
   rejects: "Material Reject",
   "add-model": "Tambah Model",
   report: "Laporan Harian",
@@ -696,7 +696,14 @@ function computePerMoLedger() {
     }
 
     const bucket = moBuckets.get(bucketKey);
-    const ratio = Math.max(1, Number(entry.usagePerUnit || 1));
+    // Only attach incoming MO material to a currently registered BOM item for this exact model.
+    // Orphaned historical MO rows remain stored but are not presented as valid BOM materials.
+    const matchingBom = (state.bomMaterials || []).find(b =>
+      String(b.modelId) === String(entry.modelId) &&
+      ((entry.bomId && String(b.id) === String(entry.bomId)) || String(b.code || "").trim().toLowerCase() === String(entry.materialCode || "").trim().toLowerCase())
+    );
+    if (!matchingBom) return;
+    const ratio = Math.max(1, Number(matchingBom.usagePerUnit || entry.usagePerUnit || 1));
     const receivedQty = Number(entry.qty || 0);
     const existingMat = bucket.materials.find(
       (mat) => (entry.bomId && mat.bomId === entry.bomId) || mat.code === entry.materialCode
@@ -720,7 +727,9 @@ function computePerMoLedger() {
   // Group MO buckets by modelId/modelName
   const byModel = new Map();
   moBuckets.forEach((b) => {
-    const mObj = state.models.find((m) => m.id === b.modelId || m.name === b.modelName);
+    const mObj = b.modelId
+      ? state.models.find((m) => String(m.id) === String(b.modelId))
+      : state.models.find((m) => m.name === b.modelName);
     const mKey = mObj ? mObj.id : (b.modelId || b.modelName);
     if (!byModel.has(mKey)) byModel.set(mKey, []);
     byModel.get(mKey).push(b);
@@ -730,7 +739,9 @@ function computePerMoLedger() {
   const orderedLogs = [...state.logs].reverse();
   const logsByModel = new Map();
   orderedLogs.forEach((l) => {
-    const mObj = state.models.find((m) => m.id === l.modelId || m.name === l.modelName);
+    const mObj = l.modelId
+      ? state.models.find((m) => String(m.id) === String(l.modelId))
+      : state.models.find((m) => m.name === l.modelName);
     const mKey = mObj ? mObj.id : (l.modelId || l.modelName);
     if (!logsByModel.has(mKey)) logsByModel.set(mKey, []);
     logsByModel.get(mKey).push(l);
@@ -739,7 +750,9 @@ function computePerMoLedger() {
   // Attach unexchanged (active) material rejects to their respective MO first
   (state.rejects || []).forEach((r) => {
     if (r.exchanged) return;
-    const mObj = state.models.find((m) => m.id === r.modelId || m.name === r.modelName);
+    const mObj = r.modelId
+      ? state.models.find((m) => String(m.id) === String(r.modelId))
+      : state.models.find((m) => m.name === r.modelName);
     const mKey = mObj ? mObj.id : (r.modelId || r.modelName);
     const queue = byModel.get(mKey) || [];
     const targetMo = queue.find((mo) => mo.moNumber === r.moNumber);
@@ -880,7 +893,7 @@ function updateFormulaAndBomPreview() {
   if (moPreviewEl && moBox) {
     if (!sim.queue.length) {
       moBox.className = "p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2";
-      moPreviewEl.innerHTML = `<p class="text-slate-400">Belum ada MO aktif untuk model ini. Input MO di menu <strong>MO List / Material Datang</strong>.</p>`;
+      moPreviewEl.innerHTML = `<p class="text-slate-400">Belum ada MO aktif untuk model ini. Input MO di menu <strong>Manajemen MO</strong>.</p>`;
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.classList.remove("opacity-45", "cursor-not-allowed");
@@ -963,7 +976,7 @@ function updateFormulaAndBomPreview() {
   const modelBoms = state.bomMaterials.filter((b) => b.modelId === modelId);
 
   if (!modelBoms.length) {
-    previewEl.innerHTML = `<p class="text-amber-300/90">Model ini belum memiliki daftar material BOM. Tambahkan di menu <strong>Master Material (BOM)</strong>.</p>`;
+    previewEl.innerHTML = `<p class="text-amber-300/90">Model ini belum memiliki daftar material BOM. Tambahkan di menu <strong>BOM Material</strong>.</p>`;
     return;
   }
 
@@ -992,12 +1005,16 @@ function updateFormulaAndBomPreview() {
     .join("");
 }
 
-function getAutoPrevStockForModel(model) {
+function getAutoPrevStockForModel(model, selectedDate = document.getElementById("log-date")?.value || todayISO()) {
   if (!model) return 0;
-  const modelLogs = state.logs.filter((l) => l.modelId === model.id && Number(l.cycle || 1) === Number(model.cycle || 1));
-  if (modelLogs.length > 0) {
-    return Number(modelLogs[0].todayStock ?? model.currentStock ?? 0);
-  }
+  const cycle = Number(model.cycle || 1);
+  const modelLogs = (state.logs || [])
+    .filter((log) => String(log.modelId) === String(model.id)
+      && Number(log.cycle || 1) === cycle
+      && String(log.date || "") < String(selectedDate || todayISO()))
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))
+      || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")));
+  if (modelLogs.length) return Number(modelLogs[0].todayStock ?? model.currentStock ?? 0);
   return Number(model.currentStock || 0);
 }
 
@@ -1117,8 +1134,10 @@ function renderModels() {
     const modelBoms = state.bomMaterials.filter((b) => b.modelId === m.id);
     const moQueue = ledger.get(m.id) || [];
 
-    const moListHtml = moQueue.length
-      ? moQueue
+    const activeMoQueue = moQueue.filter(mo => !mo.completed);
+    const completedMoQueue = moQueue.filter(mo => mo.completed);
+    const activeMoHtml = activeMoQueue.length
+      ? activeMoQueue
           .map((mo) => {
             const hasReject = mo.activeRejects && mo.activeRejects.length > 0;
             const isReceived = !!mo.materialReceived;
@@ -1247,8 +1266,10 @@ function renderModels() {
           })
           .join("")
       : `<div class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800/80 text-[11px] text-slate-400">
-          Belum ada MO untuk model ini. Tambahkan MO di menu <strong>MO List</strong>.
+          Belum ada MO aktif untuk model ini. Tambahkan MO melalui Manajemen MO.
         </div>`;
+    const completedMoHtml = completedMoQueue.length ? `<details class="rounded-xl border border-emerald-500/25 bg-emerald-950/10 p-2"><summary class="cursor-pointer text-[11px] font-bold text-emerald-300">Arsip MO Selesai (${completedMoQueue.length})</summary><div class="mt-2 space-y-1">${completedMoQueue.map(mo => `<div class="flex items-center justify-between gap-2 rounded-lg bg-slate-900/80 px-2.5 py-2 text-[11px]"><span class="font-mono text-emerald-300">${escapeHtml(mo.moNumber)}</span><span class="text-slate-400">${escapeHtml(mo.date || "-")}</span><span class="text-emerald-300">✓ ${Number(mo.producedUnits || 0)} / ${Number(mo.targetUnits || 0)}</span></div>`).join("")}</div></details>` : "";
+    const moListHtml = activeMoHtml + completedMoHtml;
 
     const tile = document.createElement("div");
     tile.className = "bg-slate-950/90 border border-slate-800/90 hover:border-cyan-500/35 rounded-2xl p-4 flex flex-col justify-between gap-3 transition";
@@ -1265,7 +1286,7 @@ function renderModels() {
         </div>
 
         <div class="space-y-2">
-          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Stok & Progres per MO (${moQueue.length} MO)</p>
+          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Stok & Progres per MO (${activeMoQueue.length} aktif)</p>
           ${moListHtml}
         </div>
       </div>
@@ -1441,20 +1462,15 @@ function renderModels() {
       const ok = await openThemedConfirm({
         badge: "Konfirmasi Hapus Model",
         title: `Hapus Model "${target.name}"?`,
-        message: `Model "${target.name}" beserta seluruh daftar material BOM yang terhubung akan dihapus permanen.`
+        message: `Model "${target.name}" akan diarsipkan dan disembunyikan dari pilihan input. Riwayat produksi, MO, dan BOM tetap disimpan agar tidak hilang.`
       });
       if (!ok) return;
 
-      const linkedBoms = state.bomMaterials.filter((b) => b.modelId === id);
-      state.models = state.models.filter((item) => item.id !== id);
-      state.bomMaterials = state.bomMaterials.filter((item) => item.modelId !== id);
-
-      await deleteDocCloud("piptrack_models", id);
-      for (const b of linkedBoms) {
-        await deleteDocCloud("piptrack_bom_materials", b.id);
-      }
+      target.active = false;
+      target.archivedAt = new Date().toISOString();
+      await persistDoc("piptrack_models", target);
       renderAll();
-      showActionToast(`Model "${target.name}" berhasil dihapus`, "info");
+      showActionToast(`Model "${target.name}" diarsipkan. Riwayat, MO, dan BOM tetap aman.`, "info");
     });
   });
 
@@ -2127,6 +2143,33 @@ function closeMoMaterialsModal() {
   document.getElementById("mo-materials-modal")?.classList.add("hidden");
 }
 
+
+function openMoManagementModal() {
+  const panel = document.getElementById("tab-mo-list");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  panel.classList.add("fixed", "inset-2", "sm:inset-6", "z-[80]", "overflow-y-auto", "rounded-2xl", "bg-[#060a12]", "border", "border-sky-500/40", "shadow-2xl", "p-2", "sm:p-4");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  if (!document.getElementById("mo-manager-modal-close")) {
+    const close = document.createElement("button");
+    close.id = "mo-manager-modal-close"; close.type = "button"; close.textContent = "✕ Tutup";
+    close.className = "sticky top-0 ml-auto z-10 block mb-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white text-xs font-bold";
+    close.addEventListener("click", closeMoManagementModal);
+    panel.prepend(close);
+  }
+  document.body.classList.add("drawer-open");
+}
+function closeMoManagementModal() {
+  const panel = document.getElementById("tab-mo-list");
+  if (!panel) return;
+  panel.classList.add("hidden");
+  panel.classList.remove("fixed", "inset-2", "sm:inset-6", "z-[80]", "overflow-y-auto", "rounded-2xl", "bg-[#060a12]", "border", "border-sky-500/40", "shadow-2xl", "p-2", "sm:p-4");
+  panel.removeAttribute("role"); panel.removeAttribute("aria-modal");
+  document.getElementById("mo-manager-modal-close")?.remove();
+  document.body.classList.remove("drawer-open");
+}
+
 function renderMoList() {
   const container = document.getElementById("mo-grouped-list");
   if (!container) return;
@@ -2211,57 +2254,23 @@ function renderMoList() {
 
 function renderHistory() {
   const tbody = document.getElementById("history-tbody");
-  const query = (document.getElementById("history-search").value || "").toLowerCase().trim();
-  tbody.innerHTML = "";
-
-  const filtered = state.logs.filter((l) => {
-    if (!query) return true;
-    const dedText = (l.deductions || []).map((d) => `${d.code} ${d.name}`).join(" ").toLowerCase();
-    return (
-      (l.modelName || "").toLowerCase().includes(query) ||
-      (l.date || "").toLowerCase().includes(query) ||
-      dedText.includes(query)
-    );
-  });
-
+  if (!tbody) return;
+  const query = (document.getElementById("history-search")?.value || "").toLowerCase().trim();
+  const filtered = [...(state.logs || [])]
+    .sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")))
+    .filter(l => {
+      const materials = (l.deductions || []).map(d => `${d.code} ${d.name}`).join(" ").toLowerCase();
+      return !query || String(l.modelName || "").toLowerCase().includes(query) || String(l.date || "").toLowerCase().includes(query) || materials.includes(query);
+    });
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="py-6 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</td></tr>`;
+    tbody.innerHTML = `<div class="py-8 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</div>`;
     return;
   }
-
-  filtered.forEach((l) => {
-    const effectiveProd =
-      l.manualOverride !== null && l.manualOverride !== undefined
-        ? Number(l.manualOverride)
-        : Number(l.production || 0);
-
-    const dedSummary = (l.deductions || []).length
-      ? l.deductions
-          .map((d) => `<span class="inline-block mr-1.5 mb-1 px-2 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-amber-300">${escapeHtml(d.code)}: -${d.usedQty} (${d.ratio}x)</span>`)
-          .join("")
-      : `<span class="text-xs text-slate-500">—</span>`;
-
-    const tr = document.createElement("tr");
-    tr.className = "hover:bg-slate-800/40 transition";
-    tr.innerHTML = `
-      <td class="py-2.5 px-3 whitespace-nowrap">
-        <button type="button" data-del-log="${escapeHtml(l.id)}"
-          class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/35 text-rose-300 border border-rose-500/35 font-bold transition">
-          Hapus
-        </button>
-      </td>
-      <td class="py-2.5 px-3 whitespace-nowrap font-mono text-xs">${escapeHtml(l.date)}</td>
-      <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${escapeHtml(l.modelName)}</td>
-      <td class="py-2.5 px-3 whitespace-nowrap text-cyan-300 font-semibold">#${l.cycle || 1}</td>
-      <td class="py-2.5 px-3 font-mono tabular-nums">${l.prevStock}</td>
-      <td class="py-2.5 px-3 font-mono tabular-nums">${l.todayStock}</td>
-      <td class="py-2.5 px-3 font-mono tabular-nums">${l.shipped}</td>
-      <td class="py-2.5 px-3 font-mono tabular-nums">${l.damaged}</td>
-      <td class="py-2.5 px-3 font-bold text-emerald-400 font-mono tabular-nums">+${effectiveProd}</td>
-      <td class="py-2.5 px-3">${dedSummary}</td>
-    `;
-    tbody.appendChild(tr);
-  });
+  tbody.innerHTML = filtered.map(l => {
+    const production = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
+    const materialHtml = (l.deductions || []).length ? l.deductions.map(d => `<span class="inline-flex mr-1 mb-1 px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-mono text-amber-300">${escapeHtml(d.code)}: -${Number(d.usedQty || 0)}</span>`).join("") : `<span class="text-xs text-slate-500">Tidak ada pemakaian material</span>`;
+    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:p-4 space-y-3"><div class="flex items-start justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white break-words">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-1">${escapeHtml(l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><button type="button" data-del-log="${escapeHtml(l.id)}" class="shrink-0 text-xs px-3 py-2 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok sebelumnya</p><p class="font-mono text-sm text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok hari ini</p><p class="font-mono text-sm text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-sm text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Hasil produksi</p><p class="font-mono text-sm font-bold text-emerald-400">+${production}</p></div></div><div><p class="text-[10px] text-slate-500 mb-1">Material terpakai (BOM)</p><div>${materialHtml}</div></div></article>`;
+  }).join("");
 
   tbody.querySelectorAll("[data-del-log]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -2532,8 +2541,8 @@ function renderReport() {
         inp.addEventListener("input", () => {
           const mKey = inp.getAttribute("data-manual-belum-key");
           setManualBelumJadiValue(dateVal, mKey, inp.value);
-          renderReport();
         });
+        inp.addEventListener("blur", () => renderReport());
       });
     }
   }
@@ -2876,8 +2885,18 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
           }
         }
 
-        // Fallback modal bertema PipTrack (Dark Navy & Cyan) — pengguna dapat tekan & tahan gambar untuk Simpan ke Galeri tanpa memunculkan notifikasi abu-abu Android
-        openThemedGalleryModal(blob, fileName, ext.toUpperCase(), sizeKb);
+        // Fallback: trigger a real browser download. Android places it in Downloads;
+        // the user can then open/share it to Gallery. Desktop downloads normally.
+        const downloadUrl = URL.createObjectURL(blob);
+        const downloadLink = document.createElement("a");
+        downloadLink.href = downloadUrl;
+        downloadLink.download = fileName;
+        downloadLink.style.display = "none";
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+        showActionToast(`Unduhan ${fileName} dimulai. Periksa folder Downloads pada perangkat.`);
         resolve();
       },
       mime,
@@ -2962,9 +2981,11 @@ function checkBackgroundReleaseOnce() {
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
-      <li>Halaman Progres Produksi dengan target harian per model.</li>
-      <li>Grafik perbandingan target dan hasil aktual.</li>
-      <li>Penataan ulang menu Pengelolaan dan Dashboard.</li>
+      <li>Grafik target dan hasil produksi dipisahkan per model aktif.</li>
+      <li>Stok sebelumnya mengikuti catatan terakhir model sebelum tanggal laporan.</li>
+      <li>Riwayat transaksi lebih ringkas dan diurutkan dari yang terbaru.</li>
+      <li>Manajemen MO dibuka melalui jendela khusus; MO selesai dipisahkan ke arsip.</li>
+      <li>Model diarsipkan tanpa menghapus riwayat, MO, atau BOM.</li>
     </ul>
   `;
 
@@ -3310,6 +3331,7 @@ function setupSwipeNavigation() {
 
 function switchTab(tabName) {
   enforceImmutableOwnerRole();
+  document.querySelectorAll(".nav-drawer-btn[data-tab=\"mo-list\"]").forEach(b => b.classList.add("hidden"));
   document.querySelectorAll(".nav-drawer-btn").forEach((b) => {
     const active = b.dataset.tab === tabName;
     b.className = active
@@ -3348,6 +3370,13 @@ async function triggerInstallApp() {
 setupAutoCacheAndSW();
 
 document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("keydown", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "number" || input.disabled || input.readOnly) return;
+    if (input.value === "0" && /^[0-9]$/.test(event.key) && input.selectionStart === input.selectionEnd) {
+      input.value = "";
+    }
+  }, true);
   enforceImmutableOwnerRole();
   const today = todayISO();
   document.getElementById("log-date").value = today;
@@ -3395,15 +3424,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document.getElementById("quick-bom-btn")?.addEventListener("click", () => switchTab("materials"));
-  document.getElementById("quick-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("quick-mo-btn")?.addEventListener("click", openMoManagementModal);
   document.getElementById("quick-report-btn")?.addEventListener("click", () => switchTab("report"));
   document.getElementById("dash-to-bom-btn")?.addEventListener("click", () => switchTab("materials"));
   document.getElementById("dash-to-report-btn")?.addEventListener("click", () => switchTab("report"));
-  document.getElementById("jump-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("jump-mo-btn")?.addEventListener("click", openMoManagementModal);
   document.getElementById("dash-to-prod-log-btn")?.addEventListener("click", () => switchTab("production-log"));
   document.getElementById("jump-add-model-btn")?.addEventListener("click", () => switchTab("add-model"));
   document.getElementById("mo-to-report-btn")?.addEventListener("click", () => switchTab("report"));
-  document.getElementById("report-to-mo-btn")?.addEventListener("click", () => switchTab("mo-list"));
+  document.getElementById("report-to-mo-btn")?.addEventListener("click", openMoManagementModal);
   document.getElementById("install-app-btn")?.addEventListener("click", triggerInstallApp);
   document.getElementById("check-update-btn")?.addEventListener("click", () => {
     closeDrawer();
@@ -3428,6 +3457,38 @@ document.addEventListener("DOMContentLoaded", () => {
     if (f) handleMaterialCardImage(f);
     e.target.value = "";
   });
+
+  const bomCodeInput = document.getElementById("bom-mat-code");
+  const bomNameInput = document.getElementById("bom-mat-name");
+  const bomSpecInput = document.getElementById("bom-mat-spec");
+  const ensureBomDatalist = (id, input) => {
+    if (!input) return null;
+    let list = document.getElementById(id);
+    if (!list) { list = document.createElement("datalist"); list.id = id; document.body.appendChild(list); input.setAttribute("list", id); }
+    return list;
+  };
+  const codeList = ensureBomDatalist("piptrack-bom-code-suggestions", bomCodeInput);
+  const nameList = ensureBomDatalist("piptrack-bom-name-suggestions", bomNameInput);
+  const refreshBomSuggestions = () => {
+    const unique = new Map();
+    (state.bomMaterials || []).forEach(b => { const key = String(b.code || "").trim().toUpperCase(); if (key && !unique.has(key)) unique.set(key,b); });
+    if (codeList) codeList.innerHTML = [...unique.values()].map(b => `<option value="${escapeHtml(b.code)}">${escapeHtml(b.name || "")} · ${escapeHtml(b.spec || "")}</option>`).join("");
+    const names = new Map();
+    (state.bomMaterials || []).forEach(b => { const key = String(b.name || "").trim(); if (key && !names.has(key.toLowerCase())) names.set(key.toLowerCase(),b); });
+    if (nameList) nameList.innerHTML = [...names.values()].map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.code || "")} · ${escapeHtml(b.spec || "")}</option>`).join("");
+  };
+  const fillBomMasterFields = (field) => {
+    const value = String(field === "code" ? bomCodeInput?.value : bomNameInput?.value || "").trim().toLowerCase();
+    const found = (state.bomMaterials || []).find(b => field === "code" ? String(b.code || "").trim().toLowerCase() === value : String(b.name || "").trim().toLowerCase() === value);
+    if (found) { if (bomCodeInput) bomCodeInput.value = found.code || ""; if (bomNameInput) bomNameInput.value = found.name || ""; if (bomSpecInput) bomSpecInput.value = found.spec || ""; }
+  };
+  bomCodeInput?.addEventListener("focus", refreshBomSuggestions);
+  bomNameInput?.addEventListener("focus", refreshBomSuggestions);
+  bomCodeInput?.addEventListener("input", () => fillBomMasterFields("code"));
+  bomCodeInput?.addEventListener("change", () => fillBomMasterFields("code"));
+  bomNameInput?.addEventListener("input", refreshBomSuggestions);
+  bomNameInput?.addEventListener("change", () => fillBomMasterFields("name"));
+  refreshBomSuggestions();
 
   const bomUsageSel = document.getElementById("bom-usage-qty");
   const bomUsageCustom = document.getElementById("bom-usage-custom");
@@ -3991,6 +4052,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("log-model-select").addEventListener("change", syncPrevStockFromSelectedModel);
+  document.getElementById("log-date")?.addEventListener("change", () => {
+    const prev = document.getElementById("log-prev-stock");
+    if (prev && prev.dataset.manualEdited !== "1") syncPrevStockFromSelectedModel(true);
+  });
 
   document.getElementById("daily-log-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -4220,6 +4285,7 @@ function renderDashboardProductionChart() {
   const barHost = document.getElementById("dashboard-production-bar-chart");
   const lineHost = document.getElementById("dashboard-production-line-chart");
   if (!barHost || !lineHost) return;
+  const models = (state.models || []).filter(isModelActive);
   const targets = Array.isArray(state.dailyTargets) ? state.dailyTargets : [];
   const logs = Array.isArray(state.logs) ? state.logs : [];
   const days = [];
@@ -4227,27 +4293,38 @@ function renderDashboardProductionChart() {
   for (let i = 6; i >= 0; i--) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
     const date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    const target = targets.filter(t => String(t.date || "") === date).reduce((s,t) => s + Math.max(0, Number(t.target) || 0), 0);
-    const actual = logs.filter(l => String(l.date || "") === date).reduce((s,l) => s + Math.max(0, getEffectiveLogProduction(l)), 0);
-    days.push({ date, label: d.toLocaleDateString("id-ID", { day:"2-digit", month:"short" }), target, actual });
+    days.push({ date, label: d.toLocaleDateString("id-ID", { day:"2-digit", month:"short" }) });
   }
-  if (!days.some(d => d.target || d.actual)) {
-    const empty = '<p class="text-xs text-slate-500">Belum ada data harian. Atur target pada Pengaturan Target dan catat hasil produksi.</p>';
+  const activeWithData = models.filter(model => targets.some(t => String(t.modelId) === String(model.id)) || logs.some(l => String(l.modelId) === String(model.id)));
+  if (!activeWithData.length) {
+    const empty = '<p class="text-xs text-slate-500">Belum ada data harian per model aktif. Atur target dan catat hasil produksi.</p>';
     barHost.innerHTML = empty; lineHost.innerHTML = empty; return;
   }
-  const max = Math.max(1, ...days.map(d => Math.max(d.target,d.actual))) * 1.15;
-  const W=700,H=260,L=48,R=12,T=14,B=48,plotH=H-T-B,plotW=W-L-R;
-  const y = v => T + plotH - (v/max)*plotH;
-  const grid = [0,0.25,0.5,0.75,1].map(f => { const yy=T+plotH-plotH*f; return `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#334155" stroke-width="1"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(max*f).toLocaleString("id-ID")}</text>`; }).join("");
-  const groupW=plotW/days.length, barW=Math.min(22,groupW*0.28);
-  const bars=days.map((d,i)=>{const cx=L+groupW*(i+.5); const ty=y(d.target), ay=y(d.actual); return `<rect x="${cx-barW-2}" y="${ty}" width="${barW}" height="${Math.max(0,T+plotH-ty)}" rx="3" fill="#64748b"><title>${d.label} · Target ${d.target} unit</title></rect><rect x="${cx+2}" y="${ay}" width="${barW}" height="${Math.max(0,T+plotH-ay)}" rx="3" fill="#22d3ee"><title>${d.label} · Hasil ${d.actual} unit</title></rect><text x="${cx}" y="${H-22}" text-anchor="middle" fill="#cbd5e1" font-size="10">${d.label}</text>`;}).join("");
-  barHost.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik batang target dan hasil produksi harian" class="w-full h-auto">${grid}${bars}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-slate-500"></i>Target harian</span><span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-cyan-400"></i>Hasil harian</span></div>`;
-  const pointsFor=key=>days.map((d,i)=>({x:L+groupW*(i+.5),y:y(d[key]),value:d[key]}));
-  const tp=pointsFor("target"), ap=pointsFor("actual");
-  const poly=pts=>pts.map(p=>`${p.x},${p.y}`).join(" ");
-  const dots=(pts,color)=>pts.map((p,i)=>`<circle cx="${p.x}" cy="${p.y}" r="4" fill="${color}" stroke="#0f172a" stroke-width="2"><title>${days[i].label}: ${p.value.toLocaleString("id-ID")} unit</title></circle>`).join("");
-  const labels=days.map((d,i)=>`<text x="${L+groupW*(i+.5)}" y="${H-22}" text-anchor="middle" fill="#cbd5e1" font-size="10">${d.label}</text>`).join("");
-  lineHost.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik garis tren target dan hasil produksi harian" class="w-full h-auto">${grid}<polyline points="${poly(tp)}" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${poly(ap)}" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots(tp,"#94a3b8")}${dots(ap,"#22d3ee")}${labels}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span class="inline-flex items-center gap-1"><i class="w-2.5 h-0.5 bg-slate-400"></i>Target harian</span><span class="inline-flex items-center gap-1"><i class="w-2.5 h-0.5 bg-cyan-400"></i>Hasil harian</span></div>`;
+  const renderModel = (model, mode) => {
+    const values = days.map(day => ({
+      ...day,
+      target: targets.filter(t => String(t.date || "") === day.date && String(t.modelId) === String(model.id)).reduce((sum,t) => sum + Math.max(0, Number(t.target) || 0), 0),
+      actual: logs.filter(l => String(l.date || "") === day.date && String(l.modelId) === String(model.id)).reduce((sum,l) => sum + Math.max(0, getEffectiveLogProduction(l)), 0)
+    }));
+    const max = Math.max(1, ...values.map(v => Math.max(v.target,v.actual))) * 1.15;
+    const W=700,H=230,L=48,R=12,T=14,B=42,plotH=H-T-B,plotW=W-L-R;
+    const y = v => T + plotH - (v/max)*plotH;
+    const grid = [0,.25,.5,.75,1].map(f => { const yy=T+plotH-plotH*f; return `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#334155"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(max*f).toLocaleString("id-ID")}</text>`; }).join("");
+    const groupW=plotW/values.length;
+    let marks='';
+    if(mode==='bar'){
+      const barW=Math.min(22,groupW*.28);
+      marks=values.map((v,i)=>{const cx=L+groupW*(i+.5),ty=y(v.target),ay=y(v.actual);return `<rect x="${cx-barW-2}" y="${ty}" width="${barW}" height="${Math.max(0,T+plotH-ty)}" rx="3" fill="#64748b"><title>${v.label}: Target ${v.target}</title></rect><rect x="${cx+2}" y="${ay}" width="${barW}" height="${Math.max(0,T+plotH-ay)}" rx="3" fill="#22d3ee"><title>${v.label}: Aktual ${v.actual}</title></rect><text x="${cx}" y="${H-18}" text-anchor="middle" fill="#cbd5e1" font-size="10">${v.label}</text>`;}).join('');
+    } else {
+      const pts=k=>values.map((v,i)=>({x:L+groupW*(i+.5),y:y(v[k]),value:v[k]}));
+      const a=pts('target'),b=pts('actual'),poly=p=>p.map(q=>`${q.x},${q.y}`).join(' ');
+      const dots=(p,c)=>p.map((q,i)=>`<circle cx="${q.x}" cy="${q.y}" r="4" fill="${c}" stroke="#0f172a" stroke-width="2"><title>${values[i].label}: ${q.value} unit</title></circle>`).join('');
+      marks=`<polyline points="${poly(a)}" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/><polyline points="${poly(b)}" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>${dots(a,'#94a3b8')}${dots(b,'#22d3ee')}${values.map((v,i)=>`<text x="${L+groupW*(i+.5)}" y="${H-18}" text-anchor="middle" fill="#cbd5e1" font-size="10">${v.label}</text>`).join('')}`;
+    }
+    return `<section class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 mb-3"><div class="flex items-center justify-between gap-2 mb-2"><h4 class="text-xs font-bold text-white">${escapeHtml(model.name || 'Model')}</h4><span class="text-[10px] text-slate-500">7 hari terakhir</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik ${mode==='bar'?'batang':'garis'} target dan aktual ${escapeHtml(model.name||'model')}" class="w-full h-auto">${grid}${marks}</svg><div class="flex justify-center gap-5 text-[10px] text-slate-400"><span>■ Target</span><span class="text-cyan-300">■ Aktual</span></div></section>`;
+  };
+  barHost.innerHTML = activeWithData.map(m => renderModel(m,'bar')).join('');
+  lineHost.innerHTML = activeWithData.map(m => renderModel(m,'line')).join('');
 }
 
 function renderDailyProgress() {
