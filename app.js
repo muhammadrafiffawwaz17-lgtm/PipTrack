@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.5";
+const APP_VERSION = "3.8.6";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -546,6 +546,33 @@ function isModelActive(m) {
 
 function getActiveModels() {
   return state.models.filter(isModelActive);
+}
+
+// Resolve legacy MO records that stored only a short model label. Prefer stable IDs;
+// use a short-code fallback only when the match is unambiguous (400A legacy is
+// explicitly associated with the Red Frame model from the user's confirmation).
+function resolveModelForMo(entry) {
+  const byId = state.models.find((m) => entry?.modelId && String(m.id) === String(entry.modelId));
+  const shortLabel = String(entry?.modelName || byId?.name || '').trim().replace(/^model\s+/i, '');
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const code = norm(shortLabel);
+  const isGenericName = (name) => {
+    const value = String(name || '').trim();
+    return /^model\s+[a-z0-9-]+$/i.test(value) || /^[a-z0-9-]+$/i.test(value);
+  };
+  // A full registered model name always wins over legacy short labels.
+  if (byId && !isGenericName(byId.name)) return byId;
+  const exact = state.models.find(m => norm(m.name) === norm(entry?.modelName) && !isGenericName(m.name));
+  if (exact) return exact;
+  if (!code) return byId || null;
+  let candidates = state.models.filter(m => norm(m.name).startsWith(code) && !isGenericName(m.name));
+  // Confirmed legacy mapping: generic 400A MO records belong to 400A Red Frame.
+  if (code === '400a') candidates = candidates.filter(m => /red\s*frame/i.test(m.name));
+  if (candidates.length === 1) return candidates[0];
+  return byId || null;
+}
+function getMoDisplayModelName(entry) {
+  return resolveModelForMo(entry)?.name || entry?.modelName || 'Model';
 }
 
 function getEffectiveLogProduction(l) {
@@ -2014,7 +2041,7 @@ let moInactiveViewActive = false;
 
 function getMoEntryCycle(entry) {
   if (Number(entry?.cycle) > 0) return Number(entry.cycle);
-  const model = state.models.find((item) => String(item.id) === String(entry?.modelId));
+  const model = resolveModelForMo(entry);
   const activeCycle = Number(model?.cycle || 1);
   if (activeCycle <= 1) return 1;
   let cycleStart = String(model?.cycleStartedAt || "");
@@ -2027,8 +2054,8 @@ function getMoEntryCycle(entry) {
 
 function getActiveCycleMoRows() {
   return (state.moList || []).filter((entry) => {
-    const model = state.models.find((item) => String(item.id) === String(entry.modelId));
-    return getMoEntryCycle(entry) === Number(model?.cycle || 1);
+    const model = resolveModelForMo(entry);
+    return !!model && isModelActive(model) && getMoEntryCycle({ ...entry, modelId: model.id }) === Number(model.cycle || 1);
   });
 }
 
@@ -2036,8 +2063,11 @@ function buildMoGroups(rows) {
   const groupMap = new Map();
   rows.forEach((m) => {
     const moNum = String(m.moNumber || "").trim();
-    const mKey = String(m.modelId || m.modelName || "");
-    const cycle = getMoEntryCycle(m);
+    const linkedModel = resolveModelForMo(m);
+    const canonicalModelId = linkedModel?.id || m.modelId;
+    const canonicalModelName = linkedModel?.name || m.modelName || "Model";
+    const mKey = String(canonicalModelId || canonicalModelName || "");
+    const cycle = getMoEntryCycle({ ...m, modelId: canonicalModelId });
     const gKey = `${m.date || ""}__${moNum}__${mKey}__C${cycle}`;
     const targetUnits = getMoProductTargetUnits(m);
 
@@ -2046,8 +2076,8 @@ function buildMoGroups(rows) {
         groupKey: gKey,
         date: m.date || "-",
         moNumber: moNum,
-        modelId: m.modelId,
-        modelName: m.modelName || "Model",
+        modelId: canonicalModelId,
+        modelName: canonicalModelName,
         cycle,
         targetUnits,
         note: m.note || "",
@@ -2070,12 +2100,17 @@ function openMoMaterialsModal(groupKey) {
   if (!modal || !titleEl || !subEl || !listEl) return;
 
   const filterDate = document.getElementById("mo-filter-date")?.value || "";
+  const inactiveModelRows = (state.moList || []).filter(entry => {
+    const model = resolveModelForMo(entry);
+    return model && !isModelActive(model);
+  });
+  const activeModelRows = (state.moList || []).filter(entry => {
+    const model = resolveModelForMo(entry);
+    return model && isModelActive(model);
+  });
   const baseRows = moInactiveViewActive
-    ? (state.moList || []).filter(entry => {
-        const model = state.models.find(item => (entry.modelId && String(item.id) === String(entry.modelId)) || (!entry.modelId && String(item.name) === String(entry.modelName)));
-        return model ? !isModelActive(model) : false;
-      })
-    : moArchiveViewActive ? state.moList : getActiveCycleMoRows();
+    ? inactiveModelRows
+    : moArchiveViewActive ? activeModelRows.filter(entry => !getActiveCycleMoRows().includes(entry)) : getActiveCycleMoRows();
   const rows = filterDate ? baseRows.filter((m) => m.date === filterDate) : baseRows;
   const groups = buildMoGroups(rows);
   const grp = groups.find((g) => g.groupKey === groupKey) || buildMoGroups(state.moList).find((g) => g.groupKey === groupKey);
@@ -2232,10 +2267,16 @@ function renderMoList() {
   }
 
   container.innerHTML = "";
+  const activeModelRows = (state.moList || []).filter(entry => {
+    const model = resolveModelForMo(entry);
+    return model && isModelActive(model);
+  });
   const allActiveRows = getActiveCycleMoRows();
-  const archivedRows = (state.moList || []).filter((entry) => !allActiveRows.includes(entry));
-  const inactiveModelIds = new Set((state.models || []).filter(model => !isModelActive(model)).map(model => String(model.id)));
-  const inactiveRows = (state.moList || []).filter(entry => inactiveModelIds.has(String(entry.modelId)));
+  const archivedRows = activeModelRows.filter((entry) => !allActiveRows.includes(entry));
+  const inactiveRows = (state.moList || []).filter(entry => {
+    const model = resolveModelForMo(entry);
+    return model && !isModelActive(model);
+  });
   const label = document.getElementById("mo-cycle-view-label");
   const tools = document.getElementById("mo-archive-tools");
   const toggle = document.getElementById("mo-archive-toggle");
@@ -2334,12 +2375,17 @@ function renderMoList() {
 
 let historyVisibleCount = 10;
 let historyShowAll = false;
+let historyShowInactive = false;
 function renderHistory() {
   const host = document.getElementById("history-tbody");
   if (!host) return;
   const searchInput = document.getElementById("history-search");
   const query = (searchInput?.value || "").toLowerCase().trim();
-  const allLogs = [...(state.logs || [])].filter(l => l && l.date);
+  const allLogs = [...(state.logs || [])].filter(l => {
+    if (!l || !l.date) return false;
+    const model = resolveModelForMo(l);
+    return historyShowInactive ? !!model && !isModelActive(model) : !model || isModelActive(model);
+  });
   const sortLogs = (items) => items.sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")));
   const matchesQuery = (l) => {
     const materials = (l.deductions || []).map(d => `${d.code} ${d.name}`).join(" ").toLowerCase();
@@ -2371,7 +2417,7 @@ function renderHistory() {
       const previousLogs = previousDate ? sortLogs(modelLogs.filter(l => String(l.date) === previousDate)) : [];
       const selected = [...todayLogs, ...previousLogs];
       if (selected.length) {
-        const modelName = selected[0].modelName || modelLogs[0].modelName || "Model";
+        const modelName = getMoDisplayModelName(selected[0]) || selected[0].modelName || modelLogs[0].modelName || "Model";
         displayGroups.push({ key, modelName, todayLogs, previousDate, previousLogs });
       }
     }
@@ -2384,7 +2430,7 @@ function renderHistory() {
     const materialHtml = (l.deductions || []).length ? l.deductions.map(d => `<span class="inline-flex mr-1 mb-1 px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-mono text-amber-300">${escapeHtml(d.code)}: -${Number(d.usedQty || 0)}</span>`).join("") : `<span class="text-xs text-slate-500">Tidak ada pemakaian material</span>`;
     const linkedModel = state.models.find(model => (l.modelId && String(model.id) === String(l.modelId)) || (!l.modelId && String(model.name) === String(l.modelName)));
     const inactiveBadge = linkedModel && !isModelActive(linkedModel) ? `<span class="ml-1 inline-flex px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/25 text-[9px] font-bold">MODEL NONAKTIF</span>` : "";
-    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}${inactiveBadge}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(piptrackFormatDateDisplay(l.date || "") || l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
+    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(getMoDisplayModelName(l))}${inactiveBadge}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(piptrackFormatDateDisplay(l.date || "") || l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
   };
 
   if (!filtered.length) {
@@ -2403,6 +2449,11 @@ function renderHistory() {
   if (more) {
     more.classList.toggle("hidden", !showingAll || filtered.length <= historyVisibleCount);
     more.textContent = `Muat lainnya (${Math.max(0, filtered.length-historyVisibleCount)})`;
+  }
+  const toggleInactive = document.getElementById("history-show-inactive");
+  if (toggleInactive) {
+    toggleInactive.textContent = historyShowInactive ? "← Kembali ke Riwayat Aktif" : "Riwayat Model Nonaktif";
+    toggleInactive.classList.toggle("bg-rose-500/15", historyShowInactive);
   }
   const toggleAll = document.getElementById("history-show-all");
   if (toggleAll) {
@@ -3656,9 +3707,17 @@ document.addEventListener("DOMContentLoaded", () => {
     model.currentStock = newStock;
     await persistDoc("piptrack_models", model);
 
-    for (const b of state.bomMaterials.filter((item) => item.modelId === id)) {
+    for (const b of state.bomMaterials.filter((item) => String(item.modelId) === String(id))) {
       b.modelName = newName;
       await persistDoc("piptrack_bom_materials", b);
+    }
+    for (const mo of state.moList.filter((item) => String(item.modelId) === String(id))) {
+      mo.modelName = newName;
+      await persistDoc("piptrack_mo_list", mo);
+    }
+    for (const log of state.logs.filter((item) => String(item.modelId) === String(id))) {
+      log.modelName = newName;
+      await persistDoc("piptrack_logs", log);
     }
 
     closeEditModel();
@@ -3937,6 +3996,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const line = document.getElementById("new-model-line").value.trim();
     const stock = Number(document.getElementById("new-model-stock").value || 0);
     if (!name) return;
+    const duplicate = state.models.find((m) => String(m.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (duplicate) {
+      showActionToast(`Model "${duplicate.name}" sudah terdaftar. Gunakan tombol Edit pada model tersebut agar ID dan MO lama tetap terhubung.`, "info");
+      return;
+    }
 
     const newModel = {
       id: "mdl-" + Date.now(),
@@ -4411,6 +4475,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("history-search").addEventListener("input", () => { historyVisibleCount = 10; renderHistory(); });
+  document.getElementById("history-show-inactive")?.addEventListener("click", () => {
+    historyShowInactive = !historyShowInactive;
+    historyShowAll = true;
+    historyVisibleCount = 10;
+    renderHistory();
+  });
   document.getElementById("history-show-all")?.addEventListener("click", () => {
     const search = document.getElementById("history-search");
     if (search?.value.trim()) search.value = "";
