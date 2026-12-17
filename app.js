@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.3";
+const APP_VERSION = "3.8.4";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -2319,25 +2319,82 @@ function renderMoList() {
 }
 
 let historyVisibleCount = 10;
+let historyShowAll = false;
 function renderHistory() {
   const host = document.getElementById("history-tbody");
   if (!host) return;
-  const query = (document.getElementById("history-search")?.value || "").toLowerCase().trim();
-  const filtered = [...(state.logs || [])]
-    .sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")))
-    .filter(l => {
-      const materials = (l.deductions || []).map(d => `${d.code} ${d.name}`).join(" ").toLowerCase();
-      return !query || String(l.modelName || "").toLowerCase().includes(query) || String(l.date || "").toLowerCase().includes(query) || materials.includes(query);
+  const searchInput = document.getElementById("history-search");
+  const query = (searchInput?.value || "").toLowerCase().trim();
+  const allLogs = [...(state.logs || [])].filter(l => l && l.date);
+  const sortLogs = (items) => items.sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || "")));
+  const matchesQuery = (l) => {
+    const materials = (l.deductions || []).map(d => `${d.code} ${d.name}`).join(" ").toLowerCase();
+    const displayDate = piptrackFormatDateDisplay(l.date || "").toLowerCase();
+    return !query || String(l.modelName || "").toLowerCase().includes(query) || String(l.date || "").toLowerCase().includes(query) || displayDate.includes(query) || materials.includes(query) || String(l.cycle || "").includes(query);
+  };
+  const today = todayISO();
+  let displayGroups = [];
+  let filtered = [];
+  const showingAll = historyShowAll || !!query;
+
+  if (showingAll) {
+    filtered = sortLogs(allLogs.filter(matchesQuery));
+    const visible = filtered.slice(0, historyVisibleCount);
+    displayGroups = [{ title: query ? "Hasil Pencarian Riwayat" : "Semua Riwayat Transaksi", subtitle: `${filtered.length} transaksi tersimpan`, items: visible }];
+  } else {
+    // Ringkasan dihitung per model: seluruh transaksi hari ini ditambah
+    // seluruh transaksi pada tanggal produksi terakhir sebelum hari ini.
+    const byModel = new Map();
+    allLogs.forEach(log => {
+      const key = String(log.modelId || log.modelName || "unknown");
+      if (!byModel.has(key)) byModel.set(key, []);
+      byModel.get(key).push(log);
     });
-  const visible = filtered.slice(0, historyVisibleCount);
-  if (!visible.length) host.innerHTML = `<div class="py-8 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</div>`;
-  else host.innerHTML = visible.map(l => {
+    for (const [key, modelLogs] of byModel.entries()) {
+      const todayLogs = sortLogs(modelLogs.filter(l => l.date === today));
+      const earlierDates = modelLogs.map(l => String(l.date)).filter(d => d < today).sort((a,b) => b.localeCompare(a));
+      const previousDate = earlierDates[0] || null;
+      const previousLogs = previousDate ? sortLogs(modelLogs.filter(l => String(l.date) === previousDate)) : [];
+      const selected = [...todayLogs, ...previousLogs];
+      if (selected.length) {
+        const modelName = selected[0].modelName || modelLogs[0].modelName || "Model";
+        displayGroups.push({ key, modelName, todayLogs, previousDate, previousLogs });
+      }
+    }
+    displayGroups.sort((a,b) => String(a.modelName || "").localeCompare(String(b.modelName || ""), "id"));
+    filtered = displayGroups.flatMap(g => [...(g.todayLogs || []), ...(g.previousLogs || [])]);
+  }
+
+  const renderLogCard = (l) => {
     const production = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
     const materialHtml = (l.deductions || []).length ? l.deductions.map(d => `<span class="inline-flex mr-1 mb-1 px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-mono text-amber-300">${escapeHtml(d.code)}: -${Number(d.usedQty || 0)}</span>`).join("") : `<span class="text-xs text-slate-500">Tidak ada pemakaian material</span>`;
-    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
-  }).join("");
+    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(piptrackFormatDateDisplay(l.date || "") || l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
+  };
+
+  if (!filtered.length) {
+    host.innerHTML = `<div class="py-8 px-4 text-center text-xs text-slate-500">Belum ada riwayat transaksi produksi.</div>`;
+  } else if (showingAll) {
+    host.innerHTML = `<section class="space-y-2"><div class="flex items-center justify-between gap-2 px-1"><h3 class="text-xs font-bold text-cyan-300">${query ? "Hasil Pencarian Riwayat" : "Semua Riwayat Transaksi"}</h3><span class="text-[10px] text-slate-500">${filtered.length} transaksi</span></div>${displayGroups[0].items.map(renderLogCard).join("")}</section>`;
+  } else {
+    host.innerHTML = displayGroups.map(group => {
+      const todayHtml = group.todayLogs.length ? `<div class="space-y-2"><div class="flex items-center gap-2 px-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><h4 class="text-[11px] font-bold text-emerald-300">Produksi Hari Ini · ${escapeHtml(piptrackFormatDateDisplay(today) || today)}</h4></div>${group.todayLogs.map(renderLogCard).join("")}</div>` : "";
+      const previousHtml = group.previousLogs.length ? `<div class="space-y-2"><div class="flex items-center gap-2 px-1"><span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span><h4 class="text-[11px] font-bold text-sky-300">Produksi Terakhir Sebelumnya · ${escapeHtml(piptrackFormatDateDisplay(group.previousDate) || group.previousDate)}</h4></div>${group.previousLogs.map(renderLogCard).join("")}</div>` : "";
+      return `<section class="rounded-2xl border border-slate-800 bg-slate-900/40 p-3 space-y-3"><div class="flex items-center justify-between gap-2"><h3 class="text-xs font-extrabold text-white">${escapeHtml(group.modelName)}</h3><span class="text-[10px] text-slate-500">${group.todayLogs.length + group.previousLogs.length} transaksi</span></div>${todayHtml}${previousHtml}</section>`;
+    }).join("");
+  }
+
   const more = document.getElementById("history-load-more");
-  if (more) { more.classList.toggle("hidden", filtered.length <= historyVisibleCount); more.textContent = `Muat lainnya (${filtered.length-historyVisibleCount})`; }
+  if (more) {
+    more.classList.toggle("hidden", !showingAll || filtered.length <= historyVisibleCount);
+    more.textContent = `Muat lainnya (${Math.max(0, filtered.length-historyVisibleCount)})`;
+  }
+  const toggleAll = document.getElementById("history-show-all");
+  if (toggleAll) {
+    toggleAll.textContent = historyShowAll ? "Tampilkan Ringkasan" : "Lihat Semua Riwayat";
+    toggleAll.classList.toggle("bg-cyan-500/15", historyShowAll);
+    toggleAll.classList.toggle("text-cyan-200", historyShowAll);
+  }
+
   host.querySelectorAll("[data-del-log]").forEach(btn => {
     btn.addEventListener("click", async () => {
       const logId = btn.getAttribute("data-del-log");
@@ -3018,7 +3075,8 @@ function checkBackgroundReleaseOnce() {
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
       <li>Grafik batang dan garis menggabungkan semua model aktif dalam satu grafik dengan warna dan legenda per model.</li>
       <li>Stok sebelumnya mengikuti catatan terakhir model sebelum tanggal laporan.</li>
-      <li>Riwayat transaksi diringkas, rincian material dapat dibuka saat diperlukan, dan daftar dimuat 10 transaksi per tahap.</li>
+      <li>Riwayat transaksi diringkas per model: produksi hari ini dan tanggal produksi terakhir sebelumnya, meskipun ada hari tanpa produksi.</li>
+      <li>Tombol Lihat Semua Riwayat dan pencarian tetap membuka seluruh transaksi lama tanpa menghapus data.</li>
       <li>Tambah MO dan Daftar MO ditampilkan terpisah agar tidak bertumpuk; konfirmasi hapus berada di lapisan paling depan.</li>
       <li>Model diarsipkan tanpa menghapus riwayat, MO, atau BOM.</li>
     </ul>
@@ -4328,6 +4386,13 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("history-search").addEventListener("input", () => { historyVisibleCount = 10; renderHistory(); });
+  document.getElementById("history-show-all")?.addEventListener("click", () => {
+    const search = document.getElementById("history-search");
+    if (search?.value.trim()) search.value = "";
+    historyShowAll = !historyShowAll;
+    historyVisibleCount = 10;
+    renderHistory();
+  });
   document.getElementById("history-load-more")?.addEventListener("click", () => { historyVisibleCount += 10; renderHistory(); });
   document.getElementById("export-csv-btn").addEventListener("click", () => {
     exportCsv();
