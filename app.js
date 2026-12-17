@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.8";
+const APP_VERSION = "3.8.9";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -1079,17 +1079,31 @@ function renderKpi() {
     if (!activeModels.length) {
       unproducedListEl.innerHTML = `<p class="text-slate-500 text-[11px]">Tidak ada model aktif</p>`;
     } else {
-      const itemsHtml = activeModels.map((m) => {
+      const pendingItems = [];
+      let activeMoCount = 0;
+      activeModels.forEach((m) => {
         const queue = ledger.get(m.id) || [];
-        const modelTarget = queue.reduce((s, mo) => s + mo.targetUnits, 0);
-        const remaining = queue.reduce((s, mo) => s + mo.remainingUnits, 0);
+        const modelTarget = queue.reduce((sum, mo) => sum + Number(mo.targetUnits || 0), 0);
+        const remaining = queue.reduce((sum, mo) => sum + Math.max(0, Number(mo.remainingUnits || 0)), 0);
+        activeMoCount += queue.length;
         totalMoTargetUnits += modelTarget;
-        return `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/70 last:border-b-0">
-          <span class="truncate text-slate-200 font-medium">${escapeHtml(m.name)}</span>
-          <strong class="font-mono tabular-nums shrink-0 ${remaining > 0 ? "text-amber-300" : "text-emerald-400"}">${remaining.toLocaleString("id-ID")} unit</strong>
-        </div>`;
+
+        // Dashboard only lists models that still have an outstanding MO target.
+        // Completed MO records remain stored and accessible in MO/history pages.
+        if (remaining > 0) pendingItems.push({ name: m.name, remaining });
       });
-      unproducedListEl.innerHTML = itemsHtml.join("");
+
+      if (pendingItems.length) {
+        unproducedListEl.innerHTML = pendingItems.map((item) => `
+          <div class="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/70 last:border-b-0">
+            <span class="truncate text-slate-200 font-medium">${escapeHtml(item.name)}</span>
+            <strong class="font-mono tabular-nums shrink-0 text-amber-300">${item.remaining.toLocaleString("id-ID")} unit</strong>
+          </div>`).join("");
+      } else if (activeMoCount > 0) {
+        unproducedListEl.innerHTML = `<p class="text-emerald-300 text-[11px] font-semibold">✓ Semua target MO telah tercapai</p>`;
+      } else {
+        unproducedListEl.innerHTML = `<p class="text-slate-500 text-[11px]">Belum ada data MO</p>`;
+      }
     }
   }
 
@@ -3149,6 +3163,7 @@ function checkBackgroundReleaseOnce() {
   titleEl.textContent = `PipTrack Berhasil Diperbarui ke v${APP_VERSION}`;
   listEl.innerHTML = `
     <ul class="list-disc pl-4 space-y-1.5 text-slate-200">
+      <li>Kartu Sisa Target MO kini hanya menampilkan model dengan sisa target di atas 0 unit. MO yang sudah mencapai target disembunyikan dari ringkasan tanpa menghapus data.</li>
       <li>Grafik batang dan garis menggabungkan semua model aktif dalam satu grafik dengan warna dan legenda per model.</li>
       <li>Stok sebelumnya mengikuti catatan terakhir model sebelum tanggal laporan.</li>
       <li>Riwayat transaksi diringkas per model: produksi hari ini dan tanggal produksi terakhir sebelumnya, meskipun ada hari tanpa produksi.</li>
