@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.4";
+const APP_VERSION = "3.8.5";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -2010,6 +2010,7 @@ function renderRejectList() {
 
 let activeMoModalGroupKey = null;
 let moArchiveViewActive = false;
+let moInactiveViewActive = false;
 
 function getMoEntryCycle(entry) {
   if (Number(entry?.cycle) > 0) return Number(entry.cycle);
@@ -2069,7 +2070,12 @@ function openMoMaterialsModal(groupKey) {
   if (!modal || !titleEl || !subEl || !listEl) return;
 
   const filterDate = document.getElementById("mo-filter-date")?.value || "";
-  const baseRows = moArchiveViewActive ? state.moList : getActiveCycleMoRows();
+  const baseRows = moInactiveViewActive
+    ? (state.moList || []).filter(entry => {
+        const model = state.models.find(item => (entry.modelId && String(item.id) === String(entry.modelId)) || (!entry.modelId && String(item.name) === String(entry.modelName)));
+        return model ? !isModelActive(model) : false;
+      })
+    : moArchiveViewActive ? state.moList : getActiveCycleMoRows();
   const rows = filterDate ? baseRows.filter((m) => m.date === filterDate) : baseRows;
   const groups = buildMoGroups(rows);
   const grp = groups.find((g) => g.groupKey === groupKey) || buildMoGroups(state.moList).find((g) => g.groupKey === groupKey);
@@ -2228,12 +2234,20 @@ function renderMoList() {
   container.innerHTML = "";
   const allActiveRows = getActiveCycleMoRows();
   const archivedRows = (state.moList || []).filter((entry) => !allActiveRows.includes(entry));
+  const inactiveModelIds = new Set((state.models || []).filter(model => !isModelActive(model)).map(model => String(model.id)));
+  const inactiveRows = (state.moList || []).filter(entry => inactiveModelIds.has(String(entry.modelId)));
   const label = document.getElementById("mo-cycle-view-label");
   const tools = document.getElementById("mo-archive-tools");
   const toggle = document.getElementById("mo-archive-toggle");
-  if (label) label.textContent = moArchiveViewActive ? "Arsip siklus sebelumnya" : "Siklus aktif";
-  if (tools) tools.classList.toggle("hidden", !moArchiveViewActive);
+  const inactiveToggle = document.getElementById("mo-inactive-toggle");
+  if (label) label.textContent = moInactiveViewActive ? "MO model nonaktif" : moArchiveViewActive ? "Arsip siklus sebelumnya" : "Siklus aktif";
+  if (tools) tools.classList.toggle("hidden", !(moArchiveViewActive || moInactiveViewActive));
   if (toggle) toggle.textContent = moArchiveViewActive ? "← Kembali ke MO Aktif" : `▣ Arsip MO (${archivedRows.length})`;
+  if (inactiveToggle) {
+    inactiveToggle.textContent = moInactiveViewActive ? `← Kembali ke MO Aktif` : `◉ MO Nonaktif (${inactiveRows.length})`;
+    inactiveToggle.classList.toggle("bg-rose-500/15", moInactiveViewActive);
+    inactiveToggle.classList.toggle("text-rose-200", moInactiveViewActive);
+  }
   const cycleSelect = document.getElementById("mo-archive-cycle-filter");
   if (cycleSelect) {
     const current = cycleSelect.value || "all";
@@ -2243,9 +2257,9 @@ function renderMoList() {
   }
   const search = (document.getElementById("mo-archive-search")?.value || "").trim().toLowerCase();
   const cycleFilter = cycleSelect?.value || "all";
-  let baseRows = moArchiveViewActive ? archivedRows : allActiveRows;
+  let baseRows = moInactiveViewActive ? inactiveRows : moArchiveViewActive ? archivedRows : allActiveRows;
   if (moArchiveViewActive && cycleFilter !== "all") baseRows = baseRows.filter(entry => getMoEntryCycle(entry) === Number(cycleFilter));
-  if (moArchiveViewActive && search) baseRows = baseRows.filter(entry => [entry.moNumber, entry.modelName, entry.date, entry.materialCode, entry.materialName].some(value => String(value || "").toLowerCase().includes(search)));
+  if ((moArchiveViewActive || moInactiveViewActive) && search) baseRows = baseRows.filter(entry => [entry.moNumber, entry.modelName, entry.date, entry.materialCode, entry.materialName].some(value => String(value || "").toLowerCase().includes(search)));
   const rows = filterDate ? baseRows.filter((m) => m.date === filterDate) : baseRows;
   const groups = buildMoGroups(rows);
 
@@ -2368,7 +2382,9 @@ function renderHistory() {
   const renderLogCard = (l) => {
     const production = l.manualOverride !== null && l.manualOverride !== undefined ? Number(l.manualOverride) : Number(l.production || 0);
     const materialHtml = (l.deductions || []).length ? l.deductions.map(d => `<span class="inline-flex mr-1 mb-1 px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-mono text-amber-300">${escapeHtml(d.code)}: -${Number(d.usedQty || 0)}</span>`).join("") : `<span class="text-xs text-slate-500">Tidak ada pemakaian material</span>`;
-    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(piptrackFormatDateDisplay(l.date || "") || l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
+    const linkedModel = state.models.find(model => (l.modelId && String(model.id) === String(l.modelId)) || (!l.modelId && String(model.name) === String(l.modelName)));
+    const inactiveBadge = linkedModel && !isModelActive(linkedModel) ? `<span class="ml-1 inline-flex px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/25 text-[9px] font-bold">MODEL NONAKTIF</span>` : "";
+    return `<article class="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div class="flex items-center justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-bold text-white truncate">${escapeHtml(l.modelName || "Model")}${inactiveBadge}</h3><p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(piptrackFormatDateDisplay(l.date || "") || l.date || "-")} · Siklus #${Number(l.cycle || 1)}</p></div><div class="flex items-center gap-2 shrink-0"><span class="font-mono text-sm font-bold text-emerald-300">+${production}</span><button type="button" data-del-log="${escapeHtml(l.id)}" class="text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold">Hapus</button></div></div><div class="grid grid-cols-3 gap-2 mt-2"><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok awal</p><p class="font-mono text-xs text-white">${Number(l.prevStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Stok akhir</p><p class="font-mono text-xs text-white">${Number(l.todayStock || 0)}</p></div><div class="rounded-lg bg-slate-900 p-2"><p class="text-[10px] text-slate-500">Shipped / Damaged</p><p class="font-mono text-xs text-white">${Number(l.shipped || 0)} / ${Number(l.damaged || 0)}</p></div></div><details class="mt-2 group"><summary class="cursor-pointer text-[11px] font-semibold text-cyan-300 select-none">Lihat rincian material <span class="text-slate-500 group-open:hidden">＋</span><span class="text-slate-500 hidden group-open:inline">−</span></summary><div class="pt-2">${materialHtml}</div></details></article>`;
   };
 
   if (!filtered.length) {
@@ -2548,7 +2564,6 @@ function renderReport() {
   });
   dayLogs.forEach((l) => {
     const k = l.modelId || l.modelName;
-    if (inactiveModelIds.has(l.modelId) || inactiveModelNames.has(l.modelName)) return;
     if (!seenModelKeys.has(k)) {
       seenModelKeys.add(k);
       modelOrder.push({ key: k, name: l.modelName, stock: Number(l.todayStock || 0) });
@@ -4097,6 +4112,16 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
   document.getElementById("mo-archive-toggle")?.addEventListener("click", () => {
     moArchiveViewActive = !moArchiveViewActive;
+    moInactiveViewActive = false;
+    const dateFilter = document.getElementById("mo-filter-date");
+    if (dateFilter) dateFilter.value = "";
+    const searchInput = document.getElementById("mo-archive-search");
+    if (searchInput) searchInput.value = "";
+    renderMoList();
+  });
+  document.getElementById("mo-inactive-toggle")?.addEventListener("click", () => {
+    moInactiveViewActive = !moInactiveViewActive;
+    moArchiveViewActive = false;
     const dateFilter = document.getElementById("mo-filter-date");
     if (dateFilter) dateFilter.value = "";
     const searchInput = document.getElementById("mo-archive-search");
