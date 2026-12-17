@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.1";
+const APP_VERSION = "3.8.2";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -4837,6 +4837,81 @@ function startCloudRealtimeSync() {
 }
 
 /* ===== END PIPTRACK REALTIME SYNC ===== */
+
+
+
+/* ===== PIPTRACK DATE DISPLAY: DD/MM/YYYY =====
+   Keep the native ISO date input as the data source for existing forms/Firestore.
+   A visible text control provides a consistent Indonesian date format on every browser.
+*/
+function piptrackFormatDateDisplay(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+function piptrackParseDateDisplay(value) {
+  const m = String(value || '').trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  if (!m) return null;
+  const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
+  const date = new Date(y, mo - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d) return null;
+  return `${String(y).padStart(4,'0')}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+}
+function piptrackEnhanceDateInputs() {
+  document.querySelectorAll('input[type="date"]').forEach((nativeInput) => {
+    if (nativeInput.dataset.piptrackDateEnhanced === '1') return;
+    nativeInput.dataset.piptrackDateEnhanced = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'piptrack-date-wrap';
+    wrap.style.cssText = 'position:relative;display:flex;align-items:center;width:100%;min-width:0;';
+    nativeInput.parentNode.insertBefore(wrap, nativeInput);
+    wrap.appendChild(nativeInput);
+    nativeInput.style.cssText += ';position:absolute!important;right:48px!important;top:50%!important;transform:translateY(-50%)!important;width:2px!important;height:2px!important;opacity:0!important;padding:0!important;border:0!important;pointer-events:none!important;';
+    nativeInput.setAttribute('aria-hidden','true');
+    const display = document.createElement('input');
+    display.type = 'text';
+    display.className = (nativeInput.className || '') + ' piptrack-date-display';
+    display.placeholder = 'DD/MM/YYYY';
+    display.inputMode = 'numeric';
+    display.autocomplete = 'off';
+    display.setAttribute('aria-label', nativeInput.getAttribute('aria-label') || nativeInput.id || 'Tanggal (DD/MM/YYYY)');
+    display.style.cssText = 'width:100%;min-width:0;padding-right:3rem;';
+    display.value = piptrackFormatDateDisplay(nativeInput.value);
+    const picker = document.createElement('button');
+    picker.type = 'button';
+    picker.className = 'piptrack-date-picker';
+    picker.title = 'Pilih tanggal';
+    picker.setAttribute('aria-label','Buka kalender');
+    picker.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 10h18"></path></svg>';
+    picker.style.cssText = 'position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:grid;place-items:center;border:1px solid rgba(34,211,238,.28);border-radius:9px;background:rgba(8,15,30,.9);color:#67e8f9;cursor:pointer;z-index:2;';
+    wrap.append(display, picker);
+    const syncDisplay = () => { display.value = piptrackFormatDateDisplay(nativeInput.value); };
+    nativeInput.addEventListener('change', syncDisplay);
+    nativeInput.addEventListener('input', syncDisplay);
+    display.addEventListener('change', () => {
+      const iso = piptrackParseDateDisplay(display.value);
+      if (!iso) { display.setCustomValidity('Gunakan format DD/MM/YYYY, contoh 17/12/2026.'); display.reportValidity(); return; }
+      display.setCustomValidity('');
+      nativeInput.value = iso;
+      nativeInput.dispatchEvent(new Event('input', {bubbles:true}));
+      nativeInput.dispatchEvent(new Event('change', {bubbles:true}));
+      syncDisplay();
+    });
+    display.addEventListener('blur', () => {
+      if (!display.value.trim()) { nativeInput.value = ''; display.setCustomValidity(''); return; }
+      const iso = piptrackParseDateDisplay(display.value);
+      if (iso) { nativeInput.value = iso; display.setCustomValidity(''); syncDisplay(); }
+    });
+    picker.addEventListener('click', () => {
+      try {
+        if (typeof nativeInput.showPicker === 'function') nativeInput.showPicker();
+        else { nativeInput.focus(); nativeInput.click(); }
+      } catch (_) { nativeInput.focus(); nativeInput.click(); }
+    });
+  });
+}
+document.addEventListener('DOMContentLoaded', piptrackEnhanceDateInputs);
+
+/* ===== END PIPTRACK DATE DISPLAY ===== */
 
 /* ===== AKTIFKAN PIPTRACK REALTIME ===== */
 
