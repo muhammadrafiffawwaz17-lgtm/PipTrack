@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.2";
+const APP_VERSION = "3.8.3";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -1418,6 +1418,7 @@ function renderModels() {
       const target = state.models.find((item) => item.id === id);
       if (!target) return;
       target.cycle = Number(target.cycle || 1) + 1;
+      target.cycleStartedAt = todayISO();
       target.currentStock = 0;
       await persistDoc("piptrack_models", target);
       renderAll();
@@ -2008,13 +2009,35 @@ function renderRejectList() {
 }
 
 let activeMoModalGroupKey = null;
+let moArchiveViewActive = false;
+
+function getMoEntryCycle(entry) {
+  if (Number(entry?.cycle) > 0) return Number(entry.cycle);
+  const model = state.models.find((item) => String(item.id) === String(entry?.modelId));
+  const activeCycle = Number(model?.cycle || 1);
+  if (activeCycle <= 1) return 1;
+  let cycleStart = String(model?.cycleStartedAt || "");
+  if (!cycleStart) {
+    const cycleLogs = (state.logs || []).filter((log) => String(log.modelId) === String(model.id) && Number(log.cycle || 1) === activeCycle && log.date);
+    cycleStart = cycleLogs.map((log) => String(log.date)).sort()[0] || todayISO();
+  }
+  return String(entry?.date || "") >= cycleStart ? activeCycle : Math.max(1, activeCycle - 1);
+}
+
+function getActiveCycleMoRows() {
+  return (state.moList || []).filter((entry) => {
+    const model = state.models.find((item) => String(item.id) === String(entry.modelId));
+    return getMoEntryCycle(entry) === Number(model?.cycle || 1);
+  });
+}
 
 function buildMoGroups(rows) {
   const groupMap = new Map();
   rows.forEach((m) => {
     const moNum = String(m.moNumber || "").trim();
     const mKey = String(m.modelId || m.modelName || "");
-    const gKey = `${m.date || ""}__${moNum}__${mKey}`;
+    const cycle = getMoEntryCycle(m);
+    const gKey = `${m.date || ""}__${moNum}__${mKey}__C${cycle}`;
     const targetUnits = getMoProductTargetUnits(m);
 
     if (!groupMap.has(gKey)) {
@@ -2024,6 +2047,7 @@ function buildMoGroups(rows) {
         moNumber: moNum,
         modelId: m.modelId,
         modelName: m.modelName || "Model",
+        cycle,
         targetUnits,
         note: m.note || "",
         items: []
@@ -2045,7 +2069,8 @@ function openMoMaterialsModal(groupKey) {
   if (!modal || !titleEl || !subEl || !listEl) return;
 
   const filterDate = document.getElementById("mo-filter-date")?.value || "";
-  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+  const baseRows = moArchiveViewActive ? state.moList : getActiveCycleMoRows();
+  const rows = filterDate ? baseRows.filter((m) => m.date === filterDate) : baseRows;
   const groups = buildMoGroups(rows);
   const grp = groups.find((g) => g.groupKey === groupKey) || buildMoGroups(state.moList).find((g) => g.groupKey === groupKey);
 
@@ -2201,7 +2226,27 @@ function renderMoList() {
   }
 
   container.innerHTML = "";
-  const rows = filterDate ? state.moList.filter((m) => m.date === filterDate) : state.moList;
+  const allActiveRows = getActiveCycleMoRows();
+  const archivedRows = (state.moList || []).filter((entry) => !allActiveRows.includes(entry));
+  const label = document.getElementById("mo-cycle-view-label");
+  const tools = document.getElementById("mo-archive-tools");
+  const toggle = document.getElementById("mo-archive-toggle");
+  if (label) label.textContent = moArchiveViewActive ? "Arsip siklus sebelumnya" : "Siklus aktif";
+  if (tools) tools.classList.toggle("hidden", !moArchiveViewActive);
+  if (toggle) toggle.textContent = moArchiveViewActive ? "← Kembali ke MO Aktif" : `▣ Arsip MO (${archivedRows.length})`;
+  const cycleSelect = document.getElementById("mo-archive-cycle-filter");
+  if (cycleSelect) {
+    const current = cycleSelect.value || "all";
+    const cycles = [...new Set(archivedRows.map(getMoEntryCycle))].sort((a,b) => b-a);
+    cycleSelect.innerHTML = `<option value="all">Semua siklus lama</option>` + cycles.map(c => `<option value="${c}">Siklus #${c}</option>`).join("");
+    cycleSelect.value = cycles.includes(Number(current)) ? current : "all";
+  }
+  const search = (document.getElementById("mo-archive-search")?.value || "").trim().toLowerCase();
+  const cycleFilter = cycleSelect?.value || "all";
+  let baseRows = moArchiveViewActive ? archivedRows : allActiveRows;
+  if (moArchiveViewActive && cycleFilter !== "all") baseRows = baseRows.filter(entry => getMoEntryCycle(entry) === Number(cycleFilter));
+  if (moArchiveViewActive && search) baseRows = baseRows.filter(entry => [entry.moNumber, entry.modelName, entry.date, entry.materialCode, entry.materialName].some(value => String(value || "").toLowerCase().includes(search)));
+  const rows = filterDate ? baseRows.filter((m) => m.date === filterDate) : baseRows;
   const groups = buildMoGroups(rows);
 
   if (!groups.length) {
@@ -2231,6 +2276,7 @@ function renderMoList() {
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-mono text-xs sm:text-sm font-extrabold text-sky-300">${escapeHtml(grp.moNumber)}</span>
               <span class="text-[11px] font-mono text-slate-400">${escapeHtml(grp.date)}</span>
+              <span class="px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-300 text-[10px]">Siklus #${grp.cycle}</span>
               <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold text-[11px]">
                 Target: ${grp.targetUnits.toLocaleString("id-ID")} unit
               </span>
@@ -3955,6 +4001,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const moEntry = {
           id: `mo-${baseTs}-${i}`,
           date,
+          cycle: Number(state.models.find((model) => model.id === bomItem.modelId)?.cycle || 1),
           moNumber,
           modelId: bomItem.modelId,
           modelName: bomItem.modelName,
@@ -3990,6 +4037,16 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("mo-filter-date").addEventListener("change", renderMoList);
+  document.getElementById("mo-archive-toggle")?.addEventListener("click", () => {
+    moArchiveViewActive = !moArchiveViewActive;
+    const dateFilter = document.getElementById("mo-filter-date");
+    if (dateFilter) dateFilter.value = "";
+    const searchInput = document.getElementById("mo-archive-search");
+    if (searchInput) searchInput.value = "";
+    renderMoList();
+  });
+  document.getElementById("mo-archive-search")?.addEventListener("input", renderMoList);
+  document.getElementById("mo-archive-cycle-filter")?.addEventListener("change", renderMoList);
   document.getElementById("mo-clear-date-btn")?.addEventListener("click", () => {
     document.getElementById("mo-filter-date").value = "";
     renderMoList();
