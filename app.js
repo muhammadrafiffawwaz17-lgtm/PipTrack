@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.6";
+const APP_VERSION = "3.8.8";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -2960,7 +2960,7 @@ function openThemedGalleryModal(blob, fileName, extUpper, sizeKb) {
   const metaEl = document.getElementById("report-gallery-modal-meta");
   if (!modal || !imgEl) {
     triggerBlobDownload(blob, fileName);
-    showActionToast(`Gambar laporan (${extUpper}) berhasil disimpan (${sizeKb} KB)!`);
+    showActionToast(`Unduhan ${fileName} dimulai. Periksa folder Downloads perangkat Anda.`);
     return;
   }
 
@@ -3024,37 +3024,27 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
 
         localStorage.setItem(lastBaseKey, "1");
 
-        // Prioritaskan Share Sheet sistem agar gambar langsung tersimpan ke Galeri / WhatsApp tanpa banner abu-abu "File downloaded"
-        const file = new File([blob], fileName, { type: mime });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          try {
-            await navigator.share({
-              files: [file],
-              title: data.titleId || "Laporan Produksi Harian"
-            });
-            showActionToast(`Gambar laporan (${ext.toUpperCase()}) siap disimpan ke Galeri / dibagikan (${sizeKb} KB)!`);
-            resolve();
-            return;
-          } catch (err) {
-            if (err && err.name === "AbortError") {
-              resolve();
-              return;
-            }
-          }
-        }
-
-        // Fallback: trigger a real browser download. Android places it in Downloads;
-        // the user can then open/share it to Gallery. Desktop downloads normally.
+        // Save/download directly on Android and desktop. Web Share only opens a
+        // chooser and does not guarantee that the image is saved, so it is not
+        // used for the primary Save action.
         const downloadUrl = URL.createObjectURL(blob);
         const downloadLink = document.createElement("a");
         downloadLink.href = downloadUrl;
         downloadLink.download = fileName;
-        downloadLink.style.display = "none";
+        downloadLink.setAttribute("aria-hidden", "true");
+        downloadLink.style.position = "fixed";
+        downloadLink.style.left = "-10000px";
         document.body.appendChild(downloadLink);
         downloadLink.click();
         downloadLink.remove();
-        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
-        showActionToast(`Unduhan ${fileName} dimulai. Periksa folder Downloads pada perangkat.`);
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+
+        const isAndroid = /Android/i.test(navigator.userAgent);
+        showActionToast(
+          isAndroid
+            ? `Unduhan ${fileName} dimulai. Buka notifikasi unduhan Chrome atau folder Downloads untuk melihat dan menyimpan file.`
+            : `Unduhan ${fileName} dimulai. Periksa daftar unduhan browser atau folder Downloads.`
+        );
         resolve();
       },
       mime,
@@ -3064,7 +3054,27 @@ async function downloadReportAsImage(format = "jpg", skipConfirm = false) {
 }
 
 async function shareOrSaveReportImage() {
-  await downloadReportAsImage("jpg", true);
+  const data = window.__latestReportImageData;
+  if (!data) return;
+  const canvas = buildReportCanvas(data);
+  canvas.toBlob(async (blob) => {
+    if (!blob) {
+      showActionToast("Gagal menyiapkan gambar laporan. Silakan coba lagi.", "error");
+      return;
+    }
+    const fileName = `Laporan_Produksi_${data.dateVal || todayISO()}.jpg`;
+    const file = new File([blob], fileName, { type: "image/jpeg" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: data.titleId || "Laporan Produksi" });
+        showActionToast("Menu berbagi selesai. Untuk menyimpan, pilih aplikasi Files atau opsi Simpan pada perangkat.", "info");
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    showActionToast("Fitur berbagi file tidak tersedia. Gunakan tombol Unduh PNG/JPG untuk menyimpan ke Downloads.", "info");
+  }, "image/jpeg", 0.96);
 }
 
 function renderAll() {
@@ -4459,7 +4469,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!currentGalleryModalBlob) return;
     triggerBlobDownload(currentGalleryModalBlob, currentGalleryModalFileName);
     closeThemedGalleryModal();
-    showActionToast(`File ${currentGalleryModalExt} (${currentGalleryModalSizeKb} KB) disimpan.`);
+    showActionToast(`Unduhan ${currentGalleryModalFileName} dimulai. Periksa folder Downloads perangkat Anda.`);
   });
 
   document.getElementById("copy-report-btn").addEventListener("click", async () => {

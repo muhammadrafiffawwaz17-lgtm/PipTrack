@@ -239,7 +239,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
           </div>
           <div>
             <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400 block">Pembaruan Sistem</span>
-            <h3 id="changelog-title" class="text-base font-extrabold text-white">PipTrack v3.8.5 Siap Digunakan</h3>
+            <h3 id="changelog-title" class="text-base font-extrabold text-white">PipTrack v3.8.8 Siap Digunakan</h3>
           </div>
         </div>
         <div id="changelog-list" class="bg-slate-950/95 border border-slate-800/90 rounded-2xl p-4 text-xs text-slate-200 space-y-2 leading-relaxed max-h-64 overflow-y-auto"></div>
@@ -414,7 +414,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
 
         <div id="env-status" class="flex items-center gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-800 text-slate-300">
           <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span>Workspace Siap · v3.8.5</span>
+          <span>Workspace Siap · v3.8.8</span>
         </div>
 
         <form id="login-form" class="space-y-4">
@@ -534,7 +534,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
         </div>
 
         <div class="shrink-0 pt-3 border-t border-slate-800/80 space-y-2">
-          <p class="px-2 text-[10px] text-slate-500">PipTrack <span id="sidebar-app-version">v3.8.5</span></p>
+          <p class="px-2 text-[10px] text-slate-500">PipTrack <span id="sidebar-app-version">v3.8.8</span></p>
           <details class="group rounded-xl border border-slate-800 bg-slate-900/50">
             <summary class="list-none cursor-pointer flex items-center justify-between px-3.5 py-3 text-xs font-bold text-slate-300">
               <span class="flex items-center gap-2"><span>⚙</span> Pengelolaan Aplikasi</span>
@@ -1125,7 +1125,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div>
                   <h2 class="text-base font-bold text-white">Laporan Harian Produksi (ID & 中文)</h2>
-                  <p class="text-xs text-slate-400 mt-0.5">Judul laporan fleksibel untuk semua bagian/departemen, pengisian otomatis maupun manual untuk produk belum jadi, serta unduh gambar modern ke Galeri.</p>
+                  <p class="text-xs text-slate-400 mt-0.5">Judul laporan fleksibel untuk semua bagian/departemen, pengisian otomatis maupun manual untuk produk belum jadi, serta unduh gambar laporan ke perangkat (folder Downloads).</p>
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
                   <button id="report-to-mo-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-bold border border-sky-500/30 transition">
@@ -1135,7 +1135,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
                     <span>Unduh PNG</span>
                   </button>
                   <button id="download-report-jpg-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-bold border border-emerald-500/40 transition">
-                    <span>Unduh JPG (Galeri)</span>
+                    <span>Unduh JPG</span>
                   </button>
                   <button id="share-report-img-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-xs font-bold border border-indigo-500/40 transition">
                     <span>Bagikan / Simpan</span>
@@ -1220,7 +1220,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
                   <option value="gold">Gold · Emas–Amber</option>
                 </select>
                 <div class="flex items-center justify-between flex-wrap gap-1">
-                  <span class="text-xs font-bold text-cyan-300">Pratinjau Gambar Laporan Modern (Siap Simpan ke Galeri PNG / JPG):</span>
+                  <span class="text-xs font-bold text-cyan-300">Pratinjau Gambar Laporan (Siap Diunduh PNG / JPG):</span>
                   <span class="text-[11px] text-slate-400">Desain modern PipTrack · Resolusi HD</span>
                 </div>
                 <div class="rounded-2xl border border-slate-700/90 bg-[#080d18] p-2.5 overflow-x-auto shadow-inner">
@@ -1298,7 +1298,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
-          <span class="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">Simpan ke Galeri · PipTrack</span>
+          <span class="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300">Simpan Gambar · PipTrack</span>
         </div>
         <button id="close-gallery-modal-btn" type="button" class="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold transition">✕</button>
       </div>
@@ -1310,13 +1310,13 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
       <div class="text-center space-y-1">
         <p id="report-gallery-modal-meta" class="text-[11px] font-mono text-cyan-300"></p>
         <p class="text-xs text-slate-300 leading-relaxed">
-          Tekan & tahan gambar di atas lalu pilih <strong class="text-white">Simpan Gambar</strong> untuk menyimpan ke Galeri tanpa notifikasi abu-abu sistem.
+          Jika unduhan tidak dimulai, tekan dan tahan gambar lalu pilih <strong class="text-white">Download image / Unduh gambar</strong>.
         </p>
       </div>
 
       <div class="grid grid-cols-2 gap-2 pt-1">
         <button id="gallery-modal-share-btn" type="button" class="py-2.5 px-3 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-emerald-500 hover:brightness-110 text-white text-xs font-bold shadow-lg shadow-cyan-600/25 transition">
-          Bagikan / Galeri
+          Bagikan Gambar
         </button>
         <button id="gallery-modal-direct-dl-btn" type="button" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition">
           Unduh File Biasa
@@ -1351,6 +1351,6 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
   </div>
 
   <script src="auth-config.js?v=3.8.5"></script>
-  <script src="app.js?v=3.8.6"></script>
+  <script src="app.js?v=3.8.8"></script>
 </body>
 </html>
