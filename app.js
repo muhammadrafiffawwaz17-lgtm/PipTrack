@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.8.9";
+const APP_VERSION = "3.9.0";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -1067,9 +1067,27 @@ function renderKpi() {
   const totalMatTypes = state.bomMaterials.filter((b) => activeIds.has(b.modelId)).length;
   const todayStr = todayISO();
 
-  const todayProd = state.logs
-    .filter((l) => l.date === todayStr && activeIds.has(l.modelId))
+  const todayLogs = (state.logs || []).filter((l) => String(l.date || "") === todayStr);
+  const todayProd = todayLogs
+    .filter((l) => activeIds.has(l.modelId))
     .reduce((acc, l) => acc + getEffectiveLogProduction(l), 0);
+
+  // Show each model once when at least one daily production report is saved.
+  // Include inactive models too: a saved report remains a valid historical report.
+  const todayModelNames = new Map();
+  todayLogs.forEach((log) => {
+    const linkedModel = resolveModelForMo(log);
+    const modelName = linkedModel?.name || String(log.modelName || "Model tidak dikenal").trim();
+    const modelKey = linkedModel?.id || String(log.modelId || modelName);
+    if (!todayModelNames.has(modelKey)) todayModelNames.set(modelKey, modelName);
+  });
+  const todayModelsEl = document.getElementById("kpi-today-models");
+  if (todayModelsEl) {
+    const names = [...todayModelNames.values()].sort((a, b) => a.localeCompare(b, "id"));
+    todayModelsEl.innerHTML = names.length
+      ? names.map((name) => `<div class="flex items-center gap-2 py-0.5"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0"></span><span class="truncate text-slate-100 font-medium">${escapeHtml(name)}</span><span class="ml-auto shrink-0 text-[10px] font-semibold text-emerald-300">Dilaporkan</span></div>`).join("")
+      : `<p class="text-[11px] text-slate-500">Belum ada produksi hari ini</p>`;
+  }
 
   const ledger = computePerMoLedger();
   let totalMoTargetUnits = 0;
@@ -1109,7 +1127,6 @@ function renderKpi() {
 
   document.getElementById("kpi-models").textContent = totalModels;
   document.getElementById("kpi-mat-types").textContent = totalMatTypes;
-  document.getElementById("kpi-today-prod").textContent = todayProd.toLocaleString("id-ID");
   const moTargetEl = document.getElementById("kpi-mo-target-total");
   if (moTargetEl) moTargetEl.textContent = totalMoTargetUnits.toLocaleString("id-ID");
 }

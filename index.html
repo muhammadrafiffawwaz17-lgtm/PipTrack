@@ -239,7 +239,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
           </div>
           <div>
             <span class="text-[10px] font-bold uppercase tracking-widest text-cyan-400 block">Pembaruan Sistem</span>
-            <h3 id="changelog-title" class="text-base font-extrabold text-white">PipTrack v3.8.9 Siap Digunakan</h3>
+            <h3 id="changelog-title" class="text-base font-extrabold text-white">PipTrack v3.9.0 Siap Digunakan</h3>
           </div>
         </div>
         <div id="changelog-list" class="bg-slate-950/95 border border-slate-800/90 rounded-2xl p-4 text-xs text-slate-200 space-y-2 leading-relaxed max-h-64 overflow-y-auto"></div>
@@ -414,7 +414,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
 
         <div id="env-status" class="flex items-center gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-slate-950/90 border border-slate-800 text-slate-300">
           <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span>Workspace Siap · v3.8.9</span>
+          <span>Workspace Siap · v3.9.0</span>
         </div>
 
         <form id="login-form" class="space-y-4">
@@ -534,7 +534,7 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
         </div>
 
         <div class="shrink-0 pt-3 border-t border-slate-800/80 space-y-2">
-          <p class="px-2 text-[10px] text-slate-500">PipTrack <span id="sidebar-app-version">v3.8.9</span></p>
+          <p class="px-2 text-[10px] text-slate-500">PipTrack <span id="sidebar-app-version">v3.9.0</span></p>
           <details class="group rounded-xl border border-slate-800 bg-slate-900/50">
             <summary class="list-none cursor-pointer flex items-center justify-between px-3.5 py-3 text-xs font-bold text-slate-300">
               <span class="flex items-center gap-2"><span>⚙</span> Pengelolaan Aplikasi</span>
@@ -625,9 +625,9 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
                   <p class="mt-1 text-[10px] text-slate-500">Belum diproduksi per model</p>
                 </article>
                 <article class="min-w-0 rounded-2xl border border-emerald-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-emerald-950/10">
-                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Produksi hari ini</p><span class="rounded-lg bg-emerald-400/10 p-1.5 text-emerald-300">↗</span></div>
-                  <p class="mt-2 text-2xl font-extrabold tracking-tight text-emerald-300 tabular-nums"><span id="kpi-today-prod">0</span></p>
-                  <p class="mt-0.5 text-[10px] text-slate-500">Unit hasil produksi</p>
+                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Model Dilaporkan Hari Ini</p><span class="rounded-lg bg-emerald-400/10 p-1.5 text-emerald-300">↗</span></div>
+                  <div id="kpi-today-models" class="mt-2 max-h-24 space-y-1 overflow-y-auto pr-0.5 text-xs"><p class="text-[11px] text-slate-500">Belum ada produksi hari ini</p></div>
+                  <p class="mt-1 text-[10px] text-slate-500">Model dengan laporan produksi tersimpan hari ini</p>
                 </article>
                 <article class="min-w-0 rounded-2xl border border-sky-400/20 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg shadow-sky-950/10">
                   <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-semibold text-slate-400">Target seluruh MO</p><span class="rounded-lg bg-sky-400/10 p-1.5 text-sky-300">◎</span></div>
@@ -1351,6 +1351,6 @@ body.drawer-open{overflow:hidden!important;overscroll-behavior:none}#left-drawer
   </div>
 
   <script src="auth-config.js?v=3.8.5"></script>
-  <script src="app.js?v=3.8.9"></script>
+  <script src="app.js?v=3.9.0"></script>
 </body>
 </html>
