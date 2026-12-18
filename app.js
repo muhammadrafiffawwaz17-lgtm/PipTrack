@@ -8,7 +8,7 @@ const firebaseConfig = {
   measurementId: "G-DC7DW3MBGM"
 };
 
-const APP_VERSION = "3.9.0";
+const APP_VERSION = "3.9.2";
 function syncPipTrackVersionLabels() {
   const label = document.getElementById("sidebar-app-version");
   if (label) label.textContent = "v" + APP_VERSION;
@@ -1087,6 +1087,34 @@ function renderKpi() {
     todayModelsEl.innerHTML = names.length
       ? names.map((name) => `<div class="flex items-center gap-2 py-0.5"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0"></span><span class="truncate text-slate-100 font-medium">${escapeHtml(name)}</span><span class="ml-auto shrink-0 text-[10px] font-semibold text-emerald-300">Dilaporkan</span></div>`).join("")
       : `<p class="text-[11px] text-slate-500">Belum ada produksi hari ini</p>`;
+  }
+
+  // Finished-goods stock is taken from each model's latest saved production report.
+  // Models with zero (or negative) latest stock are intentionally hidden.
+  const finishedStockEl = document.getElementById("kpi-finished-stock");
+  if (finishedStockEl) {
+    const latestLogByModel = new Map();
+    (state.logs || []).forEach((log) => {
+      const linkedModel = resolveModelForMo(log);
+      const modelKey = linkedModel?.id || String(log.modelId || log.modelName || "");
+      if (!modelKey) return;
+      const previous = latestLogByModel.get(modelKey);
+      const logDate = String(log.date || "");
+      const logOrder = String(log.createdAt || log.id || "");
+      const previousDate = String(previous?.date || "");
+      const previousOrder = String(previous?.createdAt || previous?.id || "");
+      if (!previous || logDate > previousDate || (logDate === previousDate && logOrder > previousOrder)) {
+        latestLogByModel.set(modelKey, log);
+      }
+    });
+    const stockItems = [...latestLogByModel.entries()].map(([modelKey, log]) => {
+      const model = state.models.find((item) => String(item.id) === String(modelKey));
+      return { name: model?.name || String(log.modelName || "Model tidak dikenal"), stock: Number(log.todayStock ?? 0), active: model ? isModelActive(model) : false };
+    }).filter((item) => item.active && Number.isFinite(item.stock) && item.stock > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, "id"));
+    finishedStockEl.innerHTML = stockItems.length
+      ? stockItems.map((item) => `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/70 last:border-b-0"><span class="truncate text-slate-100 font-medium">${escapeHtml(item.name)}</span><strong class="ml-2 shrink-0 font-mono tabular-nums text-cyan-300">${item.stock.toLocaleString("id-ID")} unit</strong></div>`).join("")
+      : `<p class="text-[11px] text-slate-500">Belum ada stok barang jadi tersedia</p>`;
   }
 
   const ledger = computePerMoLedger();
